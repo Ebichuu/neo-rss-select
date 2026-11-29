@@ -1,0 +1,33 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q plugins.v2
+  neo-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import in Neo with no network or production mounts
+        run: >-
+          docker run --rm --network none --entrypoint python
+          -e RSSSELECT_ISOLATED_SMOKE=1
+          -e TZ=Asia/Shanghai -e SUPERUSER=smoke
+          -e SUPERUSER_PASSWORD=isolated-smoke-not-a-credential
+          -e API_TOKEN=isolated-smoke-not-a-credential
+          -v "${{ github.workspace }}:/src:ro"
+          ghcr.io/4nest/moviepilot-neo@sha256:a06d1729ce6ac453e2fa2fe52d1c723523638a09369f5cf9370567335cbe98c8
+          /src/scripts/neo_smoke.py

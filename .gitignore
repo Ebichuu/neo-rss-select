@@ -1,0 +1,11 @@
+.DS_Store
+._*
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.sqlite*
+*.db*
+state/
+*.log
+ui-preview.json

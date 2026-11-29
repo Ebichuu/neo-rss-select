@@ -1,0 +1,16 @@
+{
+  "RssSelect": {
+    "name": "RSS优选订阅",
+    "description": "多RSS按作品季集择优，支持来源等待、画质规则和清晰的Neo原生界面。",
+    "version": "0.1.0",
+    "icon": "rss.png",
+    "author": "Ebichuu",
+    "level": 1,
+    "system_version": ">=2.16.19,<3.0.0",
+    "labels": "RSS 订阅 择优",
+    "v2": true,
+    "history": {
+      "v0.1.0": "独立插件首版；不覆盖RssSubscribe。默认停用，新增RSS先建立存量基线。"
+    }
+  }
+}
