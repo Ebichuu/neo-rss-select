@@ -29,4 +29,11 @@ Browser-only intercepted form/page responses injected **explicit synthetic** pre
 - No real RSS key or user-specific default path appears in the repository.
 - Mobile390px preview: large2160p / DV / HDR10 / HQ / AnimeS@ADWeb tags render and wrap, no horizontal page overflow (`scrollWidth == clientWidth`). Full names remain folded. These are clearly synthetic display fixtures, not claimed natural downloads.
 
-Not yet verified: fresh installation from GitHub, GitHub Actions result, active natural downloads, post-download SA/Emby/playback, every site's RSS quirks, night-theme visual inspection.
+## GitHub publication and installation
+
+- Code commit: [`a2b275a`](https://github.com/Ebichuu/neo-rss-select/commit/a2b275a3b3e542d04e881b16564400bd9679abdb).
+- [GitHub Actions run46287618068](https://github.com/Ebichuu/neo-rss-select/actions/runs/46287618068): `unit (3.11)`, `unit (3.12)`, `neo-smoke` all completed successfully.
+- Fresh repository installation was exercised through Neo's actual `PluginHelper.install(pid='RssSelect', repo_url=...)` in a clean disposable v2.16.19 image. No production configuration, library, RSS or downloader was mounted. `GITHUB_INSTALL_RESULT True`, then `FRESH_INSTALL_VERIFIED 0.1.0 DEFAULT_DISABLED True SERVICES 0`.
+- `v0.1.0` is explicitly a prerelease, not a claim of production end-to-end acceptance.
+
+Not yet verified: active natural downloads, post-download SA/Emby/playback, every site's RSS quirks, night-theme visual inspection. The installed home plugin/automatic-download state was not changed by publication.
