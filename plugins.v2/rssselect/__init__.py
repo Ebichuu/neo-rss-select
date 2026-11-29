@@ -13,7 +13,7 @@ class RssSelect(_PluginBase):
     plugin_name='RSS优选订阅'
     plugin_desc='多RSS按作品季集择一，来源等待、画质规则和Neo原生界面。'
     plugin_icon='rss.png'
-    plugin_version='0.1.0'
+    plugin_version='0.1.1'
     plugin_author='Ebichuu'
     author_url='https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix='rssselect_'

@@ -91,7 +91,8 @@ class UITest(unittest.TestCase):
         self.assertEqual(texts(specs), ['2160p', 'DV', 'HDR10+', 'HQ', 'AnimeS@ADWeb'])
         for chip in walk(specs):
             if chip['component'] == 'VChip':
-                self.assertEqual(chip['props']['size'], 'large')
+                self.assertEqual(chip['props']['size'], 'default',
+                                 'Neo typography keeps technical specs strong without oversized chips')
         self.assertIn('来源 · CR', texts(card))
         self.assertIn('合成站点', ' '.join(texts(card)))
         status = next(n for n in walk(card) if n.get('text') == '已提交')
@@ -180,6 +181,61 @@ class UITest(unittest.TestCase):
             self.assertNotIn('DTS', texts(spec))
             self.assertNotIn('HEVC', texts(spec))
             self.assertNotIn('1080p', texts(spec))
+
+    def test_form_uses_native_surface_sections_full_width_and_collapsed_add(self):
+        nodes, defaults = self.ui().make_form(
+            {'feed_count': 1, 'feed_0_url': 'https://invalid.test/rss'}, [], [])
+        self.assertNotIn('RSS优选订阅', texts(nodes))
+        self.assertIn('运行设置', texts(nodes))
+        self.assertIn('RSS 来源', texts(nodes))
+        for col in (n for n in walk(nodes) if n['component'] == 'VCol'):
+            self.assertEqual(col['props']['cols'], 12)
+            self.assertEqual(col['props']['md'], 12, 'Neo responsive inputs need full dialog width')
+        cards = [n for n in walk(nodes) if n['component'] == 'VCard']
+        self.assertTrue(cards)
+        for card in cards:
+            self.assertEqual(card['props']['elevation'], 0)
+            self.assertEqual(card['props']['style']['border'], '1px solid var(--mp-border-card)')
+            self.assertEqual(card['props']['style']['background'], 'rgb(var(--v-theme-surface))')
+        self.assertTrue(any(n['component'] == 'VDivider' for n in walk(nodes)))
+        self.assertTrue(any(n['component'] == 'VCardTitle' for n in walk(nodes)))
+        self.assertTrue(any(n['component'] == 'VCardText' for n in walk(nodes)))
+        add = next(n for n in walk(nodes) if n['component'] == 'VExpansionPanel'
+                   and '添加 RSS' in texts(n))
+        self.assertIn('feed_1_url', {n.get('props', {}).get('model') for n in walk(add)})
+        self.assertFalse(add.get('props', {}).get('modelValue'))
+        self.assertEqual(defaults['feed_1_enabled'], True)
+        for panel in (n for n in walk(nodes) if n['component'] == 'VExpansionPanel'):
+            self.assertEqual(panel.get('props', {}).get('elevation'), 0)
+            self.assertEqual(panel['props']['style']['border'], '1px solid var(--mp-border-card)')
+        for heading in (n for n in walk(nodes)
+                        if 'mp-settings-section-title' in n.get('props', {}).get('class', '')):
+            self.assertFalse(any('text-body-' in n.get('props', {}).get('class', '')
+                                 for n in walk(heading)), 'inherit native section typography')
+
+    def test_page_has_compact_native_status_summary_and_subdued_empty_state(self):
+        ui = self.ui()
+        nodes = ui.make_page({'totals': {'feeds_enabled': 7, 'downloads': 321,
+                                         'pending': 12, 'attention': 3}}, {'enabled': True}, [])
+        self.assertNotIn('RSS优选订阅', texts(nodes))
+        self.assertIn('运行状态', texts(nodes))
+        self.assertIn('已启用', texts(nodes))
+        self.assertIn('已停用', texts(ui.make_page({}, {'enabled': False}, [])))
+        for count in ('7', '321', '12', '3'):
+            self.assertIn(count, texts(nodes))
+        self.assertTrue(any(n['component'] == 'VIcon' for n in walk(nodes)))
+        self.assertTrue(any(n['component'] == 'VCardText' for n in walk(nodes)))
+        for card in (n for n in walk(nodes) if n['component'] == 'VCard'):
+            self.assertEqual(card['props']['elevation'], 0)
+            self.assertEqual(card['props']['style']['border'], '1px solid var(--mp-border-card)')
+        download = ui.make_page({'downloads': [{'title': '作品', 'season': 'S01',
+                                                'episode': 'E01', 'resource_name': 'Show 2160p DV'}]}, {}, [])
+        title = next(n for n in walk(download) if n.get('text') == '作品')
+        self.assertEqual(title['props']['style']['fontSize'], '15px')
+        self.assertEqual(title['props']['style']['fontWeight'], 600)
+        episode = next(n for n in walk(download) if n.get('text') == 'S01E01')
+        self.assertEqual(episode['component'], 'VChip')
+        self.assertEqual(episode['props']['size'], 'small')
 
     def test_form_capacity_never_emits_invalid_feed_count(self):
         config = {'feed_count': 30, **{f'feed_{i}_url': f'https://invalid.test/{i}' for i in range(30)}}
