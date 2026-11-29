@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 — Refined Neo/Vuetify visual polish
+
+- **Settings form polish**: Inset primary switches with tighter spacing, `prepend-inner-icon` field icons, right-aligned policy/tag/status chips in collapsed RSS source headers, descriptive icons & subtitles on advanced accordion panels, and an inline baseline notice banner.
+- **Status page polish**: Semantic Vuetify theme colors for status chips, metric cards, and tiered spec badges (`REMUX / BluRay / 2160p` primary, `DV / HDR / HQ / EDR / 60FPS` amber highlight, `Atmos / FLAC` info, release groups outlined), plus monospace folded release names and PK rosters.
+
 ## 0.2.2 — Per-RSS task tags & collapsible RSS source panels
 
 - **Per-RSS task tags (`feed_i_tags`)**: Each RSS source can now define its own downloader tag(s) (e.g., `AUD`, `HH`) so multi-site downloads are clearly separated in qBittorrent; empty falls back to the global default tag, and season packs automatically merge `pack_tags` when configured.
