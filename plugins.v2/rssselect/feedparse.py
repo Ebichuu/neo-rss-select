@@ -94,7 +94,8 @@ def parse_rss(content, expected_host, *, allow_subdomains=False):
             raise ValueError('下载地址与选定站点域名不符')
         title, extracted_sub = split_title_subtitle(raw_title)
         desc = (node.findtext('description') or '').strip()
-        if not desc and extracted_sub:
+        if extracted_sub:
+            # Prefer explicit NexusPHP [subtitle] over full HTML torrent description.
             desc = extracted_sub
         link = node.findtext('link') or ''
         iid = node.findtext('guid') or link or url

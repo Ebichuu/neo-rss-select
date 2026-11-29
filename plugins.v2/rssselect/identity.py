@@ -11,7 +11,7 @@ def single_episode(seasons, episodes):
     return season, episode
 
 
-def parse_scope(seasons, episodes, *, allow_season_pack=True):
+def parse_scope(seasons, episodes, *, allow_season_pack=True, allow_range_pack=False):
     """Parse canonical scope: single episode, contiguous episode range, or full season.
 
     Returns (scope_type, season, ep_start, ep_end) or None when ambiguous/multi-season.
@@ -29,7 +29,7 @@ def parse_scope(seasons, episodes, *, allow_season_pack=True):
     unique = sorted(set(eps))
     if len(unique) == 1:
         return ('episode', season, unique[0], unique[0])
-    if not allow_season_pack:
+    if not allow_range_pack:
         return None
     return ('range', season, unique[0], unique[-1])
 

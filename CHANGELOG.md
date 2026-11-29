@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — Multi-site HHClub & Variety polish + custom icon
+
+- **Prefer explicit `[subtitle]` over HTML `<description>`**: Fixes sites like HHClub whose RSS `<description>` contains full HTML posters/descriptions while episode numbers live in the `[subtitle]` suffix.
+- **Separate range-pack toggle (`allow_range_pack`, default off)**: Keeps completed full-season packs (`allow_season_pack=True`) while ignoring rolling cumulative episode ranges (`E01-E05` → `E01-E08`) by default.
+- **Variety spin-off protection (`skip_variety_extras`, default on)**: Skips non-mainline variety extras (`Opening / Egg / Extra / 超前营业 / 彩蛋 / 纯享 / 花絮 / 加更` etc.) so they never claim mainline episode slots; adds dedicated `variety` feed policy.
+- **`EDR` high-bitrate support**: Recognizes HHWEB `EDR` (4K high-bitrate) in both scoring (`live_action` / `cn_drama` / `variety`) and UI chips.
+- **Custom plugin icon**: Added dedicated `icons/rssselect.png` with deep indigo/amber-gold visual theme.
+
 ## 0.2.0 — Extreme quality selection, season packs, BluRay upgrade & Dry-Run
 
 - **Season/range packs & BluRay upgrade**: Support canonical `episode`, `range`, and `season` scopes with TMDB verification. Season packs supersede earlier single-episode catches (final corrected pack wins), deduplicate across competing packs, and automatically reopen for higher-tier `BluRay Encode / REMUX` upgrades.

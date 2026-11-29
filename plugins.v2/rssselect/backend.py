@@ -5,7 +5,7 @@ import socket
 import time
 from urllib.parse import urlsplit
 from .config import PATH_KEYS, validate_url
-from .features import extract_features
+from .features import extract_features, is_variety_extra
 from .feedparse import _host_allowed, parse_rss
 from .identity import parse_scope, valid_scope
 
@@ -102,9 +102,15 @@ class NeoBackend:
 
         meta = MetaInfo(title=item['title'], subtitle=item.get('description'))
         allow_pack = bool(cfg.get('allow_season_pack', True))
-        scope = parse_scope(meta.season_list, meta.episode_list, allow_season_pack=allow_pack)
+        allow_range = bool(cfg.get('allow_range_pack', False))
+        scope = parse_scope(
+            meta.season_list,
+            meta.episode_list,
+            allow_season_pack=allow_pack,
+            allow_range_pack=allow_range,
+        )
         if scope is None:
-            raise HeldPermanent('多季合集或无法确认季集范围，已暂缓')
+            raise HeldPermanent('多季合集、滚动多集包或无法确认季集范围，已跳过')
         scope_type, season, ep_start, ep_end = scope
 
         media = MediaChain().recognize_by_meta(meta, obtain_images=False)
@@ -112,20 +118,25 @@ class NeoBackend:
             raise HeldPermanent('未识别到电视剧作品身份')
         media = MediaChain().supplement_tmdb_info(media, meta)
 
+        category = media.category
+        if category not in PATH_KEYS:
+            raise HeldPermanent('分类未覆盖：' + str(category))
+        if category == '综艺' and bool(cfg.get('skip_variety_extras', True)):
+            if is_variety_extra(item['title'], item.get('description', '')):
+                raise HeldPermanent('综艺衍生/花絮碎片，已跳过以防占用正片')
+
         cache_key = (media.tmdb_id, season)
         if cache_key not in self.episode_cache:
             self.episode_cache[cache_key] = TmdbChain().tmdb_episodes(tmdbid=media.tmdb_id, season=season)
         if not valid_scope(self.episode_cache[cache_key], scope):
             raise HeldTemporary('TMDB无此季集或元数据未更新，稍后重试')
 
-        category = media.category
-        if category not in PATH_KEYS:
-            raise HeldPermanent('分类未覆盖：' + str(category))
         policy = feed['policy']
         if (
             (policy == 'anime' and category != '日番')
             or (policy == 'donghua' and category != '国漫')
             or (policy == 'cn_drama' and category != '国产剧')
+            or (policy == 'variety' and category != '综艺')
             or (policy == 'series' and category in ('日番', '国漫', '欧美漫'))
         ):
             raise HeldPermanent('不符合此RSS选择的媒体类别')

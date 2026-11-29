@@ -335,11 +335,12 @@ class Store:
                 srank,
                 candidate.item_id,
             )
-        # live_action / series
+        # live_action / series / variety
         return (
             -mrank,
             -candidate.resolution,
             -candidate.hdr_tier,
+            -(1 if candidate.hq else 0),
             -candidate.neo_priority,
             -_series_platform_tier(candidate),
             -official,

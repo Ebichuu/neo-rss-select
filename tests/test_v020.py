@@ -55,6 +55,44 @@ class FeedparseAndFeaturesTests(unittest.TestCase):
         self.assertEqual(title, '[AnimeS@ADWeb] Show S01E01 1080p CR')
         self.assertEqual(sub, '')
 
+    def test_hh_subtitle_overrides_html_description_and_edr_scoring(self):
+        fp = load_mod('feedparse')
+        feat = load_mod('features')
+        idmod = load_mod('identity')
+        ui = load_mod('ui')
+
+        xml = (
+            b'<rss version="2.0"><channel><item>'
+            b'<title><![CDATA[Sword & Silence S01 2026 2160p NF WEB-DL H.265 AAC2.0-HHWEB'
+            b'[\xe5\xa4\xa7\xe7\x8e\x8b\xe6\x96\x87\xe6\xad\xa6 | \xe7\xac\xac06\xe9\x9b\x86 | 4K]]]></title>'
+            b'<description><![CDATA[<img src="https://img.example/poster.jpg"/> full html]]></description>'
+            b'<enclosure url="https://hhanclub.net/download.php?id=1" length="5755256000"/>'
+            b'<guid>hh1</guid>'
+            b'</item></channel></rss>'
+        )
+        rows = fp.parse_rss(xml, 'hhanclub.net')
+        self.assertEqual(rows[0]['title'], 'Sword & Silence S01 2026 2160p NF WEB-DL H.265 AAC2.0-HHWEB')
+        self.assertEqual(rows[0]['description'], '大王文武 | 第06集 | 4K')
+
+        # EDR high-bitrate detection & UI badge
+        edr_title = 'Ting Shui Zai Chang Ge S02 2025 2160p WEB-DL H.265 EDR AAC2.0-HHWEB'
+        f = feat.extract_features(edr_title, 4 * 1024**3)
+        self.assertTrue(f['edr'])
+        self.assertTrue(f['hq'])
+        specs, _ = ui._resource_parts(edr_title)
+        self.assertIn('EDR', specs)
+        self.assertIn('HHWEB', specs)
+
+        # Variety spin-off filter protects mainline episodes
+        self.assertTrue(feat.is_variety_extra('Happy Homeland S02E01 Opening 2026 2160p MGTV WEB-DL-ADWeb', '超前营业第01期'))
+        self.assertTrue(feat.is_variety_extra('Forever by Your Side S02E02 Egg 2026 1080p TX WEB-DL-ADWeb', '超前彩蛋第02期'))
+        self.assertFalse(feat.is_variety_extra('Only You S2026E65 2010 2160p WEB-DL H265 AAC-ADWeb', '非你莫属 正片 第65期'))
+
+        # Separate season-pack vs rolling range-pack control
+        self.assertEqual(idmod.parse_scope([1], [], allow_season_pack=True, allow_range_pack=False), ('season', 1, None, None))
+        self.assertIsNone(idmod.parse_scope([1], [1, 2, 3, 4, 5], allow_season_pack=True, allow_range_pack=False))
+        self.assertEqual(idmod.parse_scope([1], [1, 2, 3, 4, 5], allow_season_pack=True, allow_range_pack=True), ('range', 1, 1, 5))
+
     def test_features_spaced_codec_and_audiences_tags(self):
         feat = load_mod('features')
         f1 = feat.extract_features('The Remarried Empress S01 2026 2160p DSNP WEB-DL DV H 265 DDP5 1-ADWeb', 59 * 1024**3)

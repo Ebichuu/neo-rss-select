@@ -36,14 +36,32 @@ _PLATFORM_PATTERNS = (
 _NON_GROUP_TOKENS = frozenset({
     'CR', 'LINETV', 'BAHA', 'VIU', 'FRIDAY', 'AMZN', 'NF', 'DSNP', 'MAX', 'HMAX', 'ATV',
     'YK', 'TX', 'IQIYI', 'BILIBILI', 'MGTV', 'WEB-DL', 'WEBRIP', 'WEB', 'REMUX', 'BLURAY',
-    'HDR', 'DV', 'HQ', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
+    'HDR', 'DV', 'HQ', 'EDR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
     '60FPS', '50FPS', '10BIT', '8BIT',
 })
 
 _NON_GROUP_RE = re.compile(
-    r'(?i)(?:HDR10\+?|DOVI|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
+    r'(?i)(?:HDR10\+?|DOVI|EDR|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
     r'OPUS[\d .]*|(?:4320|2160|1080|720|480)[pi]|[xh][ .]?26[45]|(?:60|50)FPS|10BIT|2AUDIO(?:S)?)',
 )
+
+_VARIETY_EXTRA_TITLE_RE = re.compile(
+    r'(?i)\b(?:Opening|Egg|Extra|Bonus|Behind|Trailer|Preview|Teaser|Making|BTS)\b'
+)
+_VARIETY_EXTRA_SUB_RE = re.compile(
+    r'超前营业|超前彩蛋|彩蛋|纯享版?|花絮|陪看版?|先导片?|衍生|幕后|未播|加更版?|加长版?|精编版?|会员版|抢先看|片花|直拍|发布会'
+)
+
+
+def is_variety_extra(title: str, subtitle: str = '') -> bool:
+    """Detect non-mainline variety spin-offs/extras so they never claim mainline episode keys."""
+    t = str(title or '')
+    s = str(subtitle or '')
+    if _VARIETY_EXTRA_TITLE_RE.search(t):
+        return True
+    if _VARIETY_EXTRA_SUB_RE.search(t) or _VARIETY_EXTRA_SUB_RE.search(s):
+        return True
+    return False
 
 _OFFICIAL_GROUP_RE = re.compile(r'(?i)(?:^|@)(?:ADWeb|ADE|Audies|ADAudio)$')
 
@@ -112,7 +130,8 @@ def extract_features(name: str, size: int = 0) -> dict:
     else:
         hdr_tier = 1
 
-    hq = bool(re.search(r'(?i)\bHQ\b', text))
+    edr = bool(re.search(r'(?i)\bEDR\b', text))
+    hq = bool(re.search(r'(?i)\bHQ\b', text)) or edr
     fps60 = bool(re.search(r'(?i)\b(?:60fps|50fps)\b', text))
     sdre = bool(re.search(r'(?i)\bSDRE\b', text))
 
@@ -181,6 +200,7 @@ def extract_features(name: str, size: int = 0) -> dict:
         'hlg': hlg,
         'hdr_tier': hdr_tier,
         'hq': hq,
+        'edr': edr,
         'fps60': fps60,
         'sdre': sdre,
         'codec_rank': codec_rank,

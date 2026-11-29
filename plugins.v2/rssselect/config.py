@@ -25,7 +25,7 @@ _CANONICAL_SOURCES = {
     'VIU': 'Viu',
 }
 _REQUIRED_SOURCES = {'CR', 'LINETV', 'Baha'}
-_VALID_POLICIES = ('auto', 'anime', 'donghua', 'cn_drama', 'series')
+_VALID_POLICIES = ('auto', 'anime', 'donghua', 'cn_drama', 'series', 'variety')
 
 
 def validate_url(url):
@@ -71,7 +71,9 @@ def normalize(config):
     d['tags'] = str(d.get('tags') or 'RSSSELECT').strip() or 'RSSSELECT'
     d['pack_tags'] = str(d.get('pack_tags') or '').strip()
     d['allow_season_pack'] = bool(d.get('allow_season_pack', True))
+    d['allow_range_pack'] = bool(d.get('allow_range_pack', False))
     d['allow_bluray_upgrade'] = bool(d.get('allow_bluray_upgrade', True))
+    d['skip_variety_extras'] = bool(d.get('skip_variety_extras', True))
     d['allow_subdomains'] = bool(d.get('allow_subdomains', False))
     d['follow_proxy'] = bool(d.get('follow_proxy', False))
 

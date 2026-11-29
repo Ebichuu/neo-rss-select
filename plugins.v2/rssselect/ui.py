@@ -12,6 +12,7 @@ POLICIES = [
     {'title': '国漫 · 画质优先', 'value': 'donghua'},
     {'title': '国产剧 · 真高码4K', 'value': 'cn_drama'},
     {'title': '剧集 · 分类规则', 'value': 'series'},
+    {'title': '综艺 · 4K正片', 'value': 'variety'},
 ]
 WRAP = {'overflowWrap': 'anywhere', 'wordBreak': 'break-word', 'whiteSpace': 'normal'}
 SURFACE = {
@@ -46,7 +47,7 @@ _SOURCE_MAP = {
 _NON_GROUP_TOKENS = frozenset({
     'CR', 'LINETV', 'BAHA', 'VIU', 'FRIDAY', 'AMZN', 'NF', 'DSNP', 'MAX', 'HMAX', 'ATV',
     'YK', 'TX', 'IQIYI', 'BILIBILI', 'MGTV', 'WEB-DL', 'WEBRIP', 'WEB', 'REMUX', 'BLURAY',
-    'HDR', 'DV', 'HQ', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
+    'HDR', 'DV', 'HQ', 'EDR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
     '60FPS', '50FPS', '10BIT', '8BIT',
 })
 
@@ -213,7 +214,9 @@ def make_form(config, sites, rule_groups):
         'wait_pack': 20,
         'max_age_days': 7,
         'allow_season_pack': True,
+        'allow_range_pack': False,
         'allow_bluray_upgrade': True,
+        'skip_variety_extras': True,
         'allow_subdomains': False,
         'follow_proxy': False,
         'source_order': 'CR > LINETV > Baha',
@@ -242,7 +245,9 @@ def make_form(config, sites, rule_groups):
         _panel('优选与洗版', [_row([
             _field('source_order', '来源顺序', '日番：用 > 分隔，支持 CR、AMZN、NF、LINETV、Baha、Viu。'),
             _field('allow_season_pack', '接收整季包', '开启后以完结整季包为终版，与同季多版择一。', component='VSwitch'),
+            _field('allow_range_pack', '接收多集包', '默认关闭，避免 HHWEB 等站点滚动累计多集包重复下载。', component='VSwitch'),
             _field('allow_bluray_upgrade', '蓝光洗版', '已收 WEB-DL 整季后，遇 REMUX / BluRay 自动洗版。', component='VSwitch'),
+            _field('skip_variety_extras', '过滤综艺衍生', '默认开启，跳过超前营业、彩蛋、纯享、花絮等，防止占用正片。', component='VSwitch'),
             _field('max_age_days', '新种时效', '仅处理近 N 天内发布的新种（0 表示不限）。', type='number', min=0, max=365),
             _field('wait_anime', '日番等待', '单位：分钟；首选来源立即提交。', type='number', min=0, max=1440),
             _field('wait_donghua', '国漫等待', '单位：分钟；命中 2160p HDR/DV 满 5 分钟提前提交。', type='number', min=0, max=1440),
@@ -286,6 +291,8 @@ def _resource_parts(name):
         specs.append('HLG')
     if re.search(r'(?i)\bHQ\b', name):
         specs.append('HQ')
+    if re.search(r'(?i)\bEDR\b', name):
+        specs.append('EDR')
     fps = re.search(r'(?i)\b(60fps|50fps)\b', name)
     if fps:
         specs.append(fps.group(1).upper())
