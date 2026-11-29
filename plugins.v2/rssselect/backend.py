@@ -286,10 +286,29 @@ class NeoBackend:
             if tasks is None:
                 raise Held('无法确认下载器当前任务')
             target_title = re.sub(r'[^\w]', '', str((payload.get('item') or {}).get('title') or '')).casefold()
+            target_size = int(payload.get('size') or (payload.get('item') or {}).get('size', 0) or 0)
             if target_title:
                 for task in tasks:
-                    if re.sub(r'[^\w]', '', str(task.title or '')).casefold() == target_title:
-                        return True
+                    if re.sub(r'[^\w]', '', str(task.title or '')).casefold() != target_title:
+                        continue
+                    # Guard against sites (e.g. HHWEB) whose single-episode and season-pack
+                    # titles are identical: only treat as duplicate pack if size matches closely
+                    # or the existing torrent actually contains multiple video files.
+                    task_size = int(getattr(task, 'size', 0) or 0)
+                    if target_size > 0 and task_size > 0:
+                        ratio = min(task_size, target_size) / max(task_size, target_size)
+                        if ratio < 0.75:
+                            continue
+                    elif hasattr(self.download, 'torrent_files'):
+                        files = self.download.torrent_files(tid=task.hash, downloader=task.downloader) or []
+                        video_cnt = sum(
+                            1 for row in files
+                            if (row.get('name', '') if isinstance(row, dict) else getattr(row, 'name', '')).rsplit('.', 1)[-1].lower()
+                            in ('mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm')
+                        )
+                        if video_cnt == 1:
+                            continue
+                    return True
             return False
 
         exists = self.download.media_exists(context.media_info, raise_on_query_failure=True)

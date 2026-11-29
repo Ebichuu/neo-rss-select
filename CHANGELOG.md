@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4 — Site favicons, HHWEB pack-vs-episode guard & Dry-Run dedupe
+
+- **Native Neo site favicons**: Automatically reads cached site favicons (`SiteIcon` Base64, zero outbound requests) and renders crisp site avatars next to each collapsed RSS source row and download card, falling back cleanly to `mdi-rss` when unavailable.
+- **HHWEB identical-title pack guard**: When checking downloader tasks for a season pack, ignores existing seeding tasks with the same release title if their size is much smaller (<75%) or they contain only a single video file.
+- **Dry-Run deduplication**: Works already shown in「观察命中」are hidden from「等待择优」during Dry-Run mode to avoid visual duplication.
+- **Documentation**: Updated `README.md` to reflect `v0.2.x` capabilities.
+
 ## 0.2.3 — Refined Neo/Vuetify visual polish
 
 - **Settings form polish**: Inset primary switches with tighter spacing, `prepend-inner-icon` field icons, right-aligned policy/tag/status chips in collapsed RSS source headers, descriptive icons & subtitles on advanced accordion panels, and an inline baseline notice banner.

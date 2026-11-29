@@ -117,14 +117,29 @@ class FeedparseAndFeaturesTests(unittest.TestCase):
         form, defaults = ui.make_form({
             'feed_count': 1, 'feed_0_url': 'https://a.example/rss', 'feed_0_site': 1,
             'feed_0_name': '主站A', 'feed_0_tags': 'AUD',
-        }, [{'title': '站点A', 'value': 1}], [])
+        }, [{'title': '站点A', 'value': 1, 'icon': 'data:image/png;base64,AAAA'}], [])
         self.assertEqual(defaults['feed_0_tags'], 'AUD')
         self.assertEqual(defaults['feed_1_tags'], '')
-        # Configured RSS source is inside a collapsed VExpansionPanel showing tag badge
         encoded = str(form)
         self.assertIn('主站A', encoded)
         self.assertIn('AUD', encoded)
         self.assertIn('来源标签', encoded)
+        self.assertIn('data:image/png;base64,AAAA', encoded)
+
+        # HHWEB same-title single-episode seeding task must NOT block full season pack
+        b.download = NS(
+            list_torrents=lambda **k: [NS(title='Sword & Silence S01 2026 2160p NF WEB-DL H.265-HHWEB',
+                                          hash='a' * 40, downloader='qb', size=5 * 1024**3)],
+        )
+        b.context = lambda p: NS(meta_info=NS(name='Sword & Silence'), media_info=NS(title='Sword & Silence'))
+        self.assertFalse(b.exists({
+            'scope_type': 'season', 'season': 1, 'size': 50 * 1024**3,
+            'item': {'title': 'Sword & Silence S01 2026 2160p NF WEB-DL H.265-HHWEB', 'size': 50 * 1024**3},
+        }))
+        self.assertTrue(b.exists({
+            'scope_type': 'season', 'season': 1, 'size': 5 * 1024**3,
+            'item': {'title': 'Sword & Silence S01 2026 2160p NF WEB-DL H.265-HHWEB', 'size': 5 * 1024**3},
+        }))
 
     def test_features_spaced_codec_and_audiences_tags(self):
         feat = load_mod('features')

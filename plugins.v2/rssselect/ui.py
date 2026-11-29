@@ -206,6 +206,21 @@ def _spec_chip(text, *, is_group=False):
     return _node('VChip', text=text, props=props)
 
 
+def _site_icon_node(icon_src, *, size=20, fallback_icon='mdi-rss', fallback_color=None):
+    if isinstance(icon_src, str) and icon_src.startswith('data:image/'):
+        return _node('VAvatar', props={
+            'size': size,
+            'rounded': 'sm',
+            'style': {'flexShrink': 0},
+        }, content=[
+            _node('VImg', props={'src': icon_src, 'cover': True}),
+        ])
+    icon_props = {'icon': fallback_icon, 'size': min(18, size)}
+    if fallback_color:
+        icon_props['color'] = fallback_color
+    return _node('VIcon', props=icon_props)
+
+
 def make_form(config, sites, rule_groups):
     """Return (native nodes, flat defaults); keep one empty trailing RSS slot."""
     defaults = deepcopy(dict(config or {}))
@@ -222,7 +237,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.2.3', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.2.4', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -249,6 +264,7 @@ def make_form(config, sites, rule_groups):
                            'text-caption text-medium-emphasis mb-2'))
 
     policy_labels = {p['value']: p['title'].split(' · ')[0] for p in POLICIES}
+    site_items = [{'title': s['title'], 'value': s['value']} for s in (sites or [])]
     feed_panels = []
     for i in range(count):
         prefix = f'feed_{i}_'
@@ -258,10 +274,12 @@ def make_form(config, sites, rule_groups):
         }.items():
             defaults.setdefault(prefix + key, deepcopy(value))
         empty = not str(defaults[prefix + 'url'] or '').strip()
-        site_name = next(
-            (str(s['title']) for s in sites or [] if str(s.get('value')) == str(defaults[prefix + 'site'])),
-            '',
+        site_row = next(
+            (s for s in sites or [] if str(s.get('value')) == str(defaults[prefix + 'site'])),
+            None,
         )
+        site_name = str(site_row['title']) if site_row else ''
+        site_icon = str(site_row.get('icon') or '') if site_row else ''
         title = '添加 RSS' if empty else (defaults[prefix + 'name'] or site_name or f'RSS {i + 1}')
         fields = [_row([
             _field(prefix + 'enabled', '启用此来源', component='VSwitch'),
@@ -271,7 +289,7 @@ def make_form(config, sites, rule_groups):
                    component='VTextarea', rows=2, autoGrow=True,
                    **{'prepend-inner-icon': 'mdi-link-variant'}),
             _field(prefix + 'site', '站点', '选择已在 Neo 配置好的对应站点。',
-                   component='VSelect', items=deepcopy(sites or []),
+                   component='VSelect', items=deepcopy(site_items),
                    **{'prepend-inner-icon': 'mdi-web'}),
             _field(prefix + 'policy', '优选策略', '综合源选「自动分类」，单品类源可固定策略。',
                    component='VSelect', items=deepcopy(POLICIES),
@@ -297,11 +315,8 @@ def make_form(config, sites, rule_groups):
             is_on = bool(defaults[prefix + 'enabled'])
             panel_title = [
                 _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 w-100 pr-2'}, content=[
-                    _node('VIcon', props={
-                        'icon': 'mdi-rss',
-                        'size': 18,
-                        'color': 'primary' if is_on else None,
-                    }),
+                    _site_icon_node(site_icon, size=20, fallback_icon='mdi-rss',
+                                    fallback_color='primary' if is_on else None),
                     _text(title, 'text-body-2 font-weight-semibold'),
                     _node('div', props={'class': 'd-flex align-center flex-wrap ga-1 ms-auto'}, content=[
                         _node('VChip', text=p_badge, props={'size': 'x-small', 'variant': 'tonal'}),
@@ -488,10 +503,17 @@ def _download_card(row, sites):
     name = str(row.get('resource_name') or row.get('version') or '')
     chips, source = _spec_chips(name)
     episode = str(row.get('season') or '') + str(row.get('episode') or '')
-    site = row.get('site_name') or row.get('site') or next(
-        (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(row.get('site_id'))),
-        '',
+    site_row = next(
+        (
+            s for s in sites or []
+            if (row.get('site_id') is not None and str(s.get('value')) == str(row.get('site_id')))
+            or (row.get('site') and str(s.get('title')) == str(row.get('site')))
+            or (row.get('site_name') and str(s.get('title')) == str(row.get('site_name')))
+        ),
+        None,
     )
+    site = row.get('site_name') or row.get('site') or (site_row.get('title', '') if site_row else '')
+    site_icon = str(site_row.get('icon') or '') if site_row else ''
     status = {
         'submitted': '已提交',
         'observed': '观察命中（未下载）',
@@ -525,8 +547,9 @@ def _download_card(row, sites):
             _node('VIcon', props={'icon': 'mdi-play-circle-outline', 'size': 15}),
             _text('来源 · ' + source, 'text-body-2 text-medium-emphasis', tag='span'),
         ])] if source else []),
-        _node('div', props={'class': 'd-flex align-center flex-wrap ga-3 mb-2'}, content=[
+        _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-2'}, content=[
             _text(status, 'text-caption text-medium-emphasis', tag='span'),
+            *([_site_icon_node(site_icon, size=15)] if site_icon else []),
             *([_text(' · '.join(str(x) for x in meta_parts if x),
                      'text-caption text-medium-emphasis', tag='span')] if any(meta_parts) else []),
         ]),

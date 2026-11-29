@@ -348,10 +348,14 @@ class Runtime:
         waiting = []
         history = []
         issues = list(display.get('issues', []))
+        observed = display.get('observed', [])
+        observed_keys = {row.get('work_key') for row in observed if row.get('work_key')} if self.config.get('dry_run') else set()
         for work in report:
             wk = work['work_key']
             record = dict(display.get('records', {}).get(wk, {'title': wk}))
             if work['state'] == 'waiting':
+                if wk in observed_keys:
+                    continue
                 detail = wait_map.get(wk)
                 if detail:
                     leader = detail['leader']
@@ -390,7 +394,6 @@ class Runtime:
                 })
 
         downloads = display.get('downloads', [])
-        observed = display.get('observed', [])
         totals = {
             'feeds_enabled': sum(bool(f.get('enabled')) for f in self.config.get('feeds', [])),
             'pending': len(waiting),

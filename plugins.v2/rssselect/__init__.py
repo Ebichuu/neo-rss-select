@@ -14,7 +14,7 @@ class RssSelect(_PluginBase):
     plugin_name = 'RSS优选订阅'
     plugin_desc = '多RSS按作品季集与整季终版择优，支持极致画质/P5、蓝光洗版、观察模式与Neo原生界面。'
     plugin_icon = 'https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png'
-    plugin_version = '0.2.3'
+    plugin_version = '0.2.4'
     plugin_author = 'Ebichuu'
     author_url = 'https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix = 'rssselect_'
@@ -67,9 +67,51 @@ class RssSelect(_PluginBase):
             }
         ]
 
+    def _site_icon_map(self):
+        icons = {}
+        try:
+            from app.db.siteicon_oper import SiteIconOper
+            rows = SiteIconOper().list() if hasattr(SiteIconOper(), 'list') else []
+            for row in rows or []:
+                dom = str(getattr(row, 'domain', '') or '').strip().lower()
+                b64 = str(getattr(row, 'base64', '') or '').strip()
+                if dom and b64:
+                    icons[dom] = b64 if b64.startswith('data:image/') else f'data:image/png;base64,{b64}'
+            if icons:
+                return icons
+        except Exception:
+            pass
+        try:
+            from app.db import SessionFactory
+            from app.db.models.siteicon import SiteIcon
+            with SessionFactory() as db:
+                for row in db.query(SiteIcon).all():
+                    dom = str(getattr(row, 'domain', '') or '').strip().lower()
+                    b64 = str(getattr(row, 'base64', '') or '').strip()
+                    if dom and b64:
+                        icons[dom] = b64 if b64.startswith('data:image/') else f'data:image/png;base64,{b64}'
+        except Exception:
+            pass
+        return icons
+
     def _options(self):
+        from urllib.parse import urlsplit
         from app.db.site_oper import SiteOper
-        sites = [{'title': s.name, 'value': s.id} for s in SiteOper().list()]
+        icon_map = self._site_icon_map()
+        sites = []
+        for s in SiteOper().list():
+            dom = str(getattr(s, 'domain', '') or '').strip().lower()
+            if not dom and getattr(s, 'url', None):
+                dom = str(urlsplit(s.url).hostname or '').lower()
+            entry = {'title': s.name, 'value': s.id}
+            icon = icon_map.get(dom)
+            if not icon and dom:
+                # Try root domain fallback when site URL uses www.
+                bare = dom[4:] if dom.startswith('www.') else dom
+                icon = icon_map.get(bare)
+            if icon:
+                entry['icon'] = icon
+            sites.append(entry)
         groups = self.systemconfig.get(SystemConfigKey.UserFilterRuleGroups) or []
         return sites, [{'title': g['name'], 'value': g['name']} for g in groups]
 
