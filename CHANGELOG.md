@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 — Per-RSS task tags & collapsible RSS source panels
+
+- **Per-RSS task tags (`feed_i_tags`)**: Each RSS source can now define its own downloader tag(s) (e.g., `AUD`, `HH`) so multi-site downloads are clearly separated in qBittorrent; empty falls back to the global default tag, and season packs automatically merge `pack_tags` when configured.
+- **Collapsible RSS source panels**: All configured RSS sources and the trailing "添加 RSS" slot now render as compact collapsed `VExpansionPanel` accordion items showing name, policy, tag, and enabled badges while keeping signed RSS URLs hidden until expanded.
+
 ## 0.2.1 — Multi-site HHClub & Variety polish + custom icon
 
 - **Prefer explicit `[subtitle]` over HTML `<description>`**: Fixes sites like HHClub whose RSS `<description>` contains full HTML posters/descriptions while episode numbers live in the `[subtitle]` suffix.

@@ -93,6 +93,39 @@ class FeedparseAndFeaturesTests(unittest.TestCase):
         self.assertIsNone(idmod.parse_scope([1], [1, 2, 3, 4, 5], allow_season_pack=True, allow_range_pack=False))
         self.assertEqual(idmod.parse_scope([1], [1, 2, 3, 4, 5], allow_season_pack=True, allow_range_pack=True), ('range', 1, 1, 5))
 
+    def test_per_feed_tags_and_collapsible_rss_panels(self):
+        cfg_mod = load_mod('config')
+        be = load_mod('backend')
+        ui = load_mod('ui')
+
+        norm = cfg_mod.normalize({
+            'feed_count': 2,
+            'feed_0_url': 'https://a.example/rss', 'feed_0_site': 1, 'feed_0_name': '主站A', 'feed_0_tags': 'AUD',
+            'feed_1_url': 'https://b.example/rss', 'feed_1_site': 2, 'feed_1_name': '副站B', 'feed_1_tags': '',
+            'tags': 'RSSSELECT', 'pack_tags': 'PACK',
+        })
+        self.assertEqual(norm['feeds'][0]['tags'], 'AUD')
+        self.assertEqual(norm['feeds'][1]['tags'], '')
+
+        b = object.__new__(be.NeoBackend)
+        b.config = norm
+        self.assertEqual(b._resolve_tags({'scope_type': 'episode', 'feed': {'tags': 'AUD'}}), 'AUD')
+        self.assertEqual(b._resolve_tags({'scope_type': 'season', 'feed': {'tags': 'AUD'}}), 'AUD,PACK')
+        self.assertEqual(b._resolve_tags({'scope_type': 'episode', 'feed': {'tags': ''}}), 'RSSSELECT')
+        self.assertEqual(b._resolve_tags({'scope_type': 'season', 'feed': {'tags': ''}}), 'PACK')
+
+        form, defaults = ui.make_form({
+            'feed_count': 1, 'feed_0_url': 'https://a.example/rss', 'feed_0_site': 1,
+            'feed_0_name': '主站A', 'feed_0_tags': 'AUD',
+        }, [{'title': '站点A', 'value': 1}], [])
+        self.assertEqual(defaults['feed_0_tags'], 'AUD')
+        self.assertEqual(defaults['feed_1_tags'], '')
+        # Configured RSS source is inside a collapsed VExpansionPanel showing tag badge
+        encoded = str(form)
+        self.assertIn('主站A', encoded)
+        self.assertIn('AUD', encoded)
+        self.assertIn('来源标签', encoded)
+
     def test_features_spaced_codec_and_audiences_tags(self):
         feat = load_mod('features')
         f1 = feat.extract_features('The Remarried Empress S01 2026 2160p DSNP WEB-DL DV H 265 DDP5 1-ADWeb', 59 * 1024**3)

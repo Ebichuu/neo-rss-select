@@ -2,7 +2,7 @@
   "RssSelect": {
     "name": "RSS优选订阅",
     "description": "多RSS按作品季集与整季终版择优，支持极致画质/P5、蓝光洗版、综艺正片过滤、观察模式与Neo原生界面。",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "icon": "https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png",
     "author": "Ebichuu",
     "level": 1,
@@ -10,6 +10,7 @@
     "labels": "RSS 订阅 择优",
     "v2": true,
     "history": {
+      "v0.2.2": "支持每条RSS独立设置任务标签（多站点下载任务清晰区分，整季包可自动合并附加标签）；所有RSS来源改为默认折叠手风琴面板，界面更紧凑且默认隐藏RSS链接。",
       "v0.2.1": "适配HHClub等双站互补：优先使用[副标题]防止HTML简介覆盖集数、新增EDR高码识别与徽章、拆出多集滚动包开关(默认关)、过滤综艺衍生碎片防占正片，并更换全新专属图标。",
       "v0.2.0": "支持整季终版与蓝光跨代自动洗版；新增极致画质+P5打分与Early-Stop；支持[副标题]括号平衡拆分、新种时效过滤、无效条目去重、仅观察模式(Dry-Run)及等待池PK倒计时界面。",
       "v0.1.1": "界面适配 MoviePilot Neo 原生主题与设置布局。",

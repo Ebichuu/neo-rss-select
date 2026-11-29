@@ -173,7 +173,7 @@ class NeoBackend:
         context = Context(meta_info=meta, media_info=media, torrent_info=matched)
         payload = {
             'item': item,
-            'feed': {k: feed[k] for k in ('id', 'site_id', 'name', 'policy', 'rules')},
+            'feed': {k: feed.get(k) for k in ('id', 'site_id', 'name', 'policy', 'rules', 'tags')},
             'tmdbid': int(media.tmdb_id),
             'season': season,
             'episode': ep_start,
@@ -351,15 +351,27 @@ class NeoBackend:
             raise Held('已有关联下载任务，但文件覆盖范围未确认')
         return False
 
+    def _resolve_tags(self, payload):
+        scope_type = payload.get('scope_type', 'episode')
+        feed_tags = str((payload.get('feed') or {}).get('tags') or '').strip()
+        base_tags = feed_tags or str(self.config.get('tags') or 'RSSSELECT').strip() or 'RSSSELECT'
+        if scope_type in ('season', 'range'):
+            pack_tags = str(self.config.get('pack_tags') or '').strip()
+            if pack_tags:
+                if feed_tags:
+                    parts = []
+                    for token in (feed_tags + ',' + pack_tags).split(','):
+                        tok = token.strip()
+                        if tok and tok not in parts:
+                            parts.append(tok)
+                    return ','.join(parts)
+                return pack_tags
+        return base_tags
+
     def submit(self, payload):
         context = self.context(payload)
         path = self.config.get(PATH_KEYS[payload['category']]) or None
-        scope_type = payload.get('scope_type', 'episode')
-        label = (
-            (self.config.get('pack_tags') or self.config['tags'])
-            if scope_type in ('season', 'range')
-            else self.config['tags']
-        )
+        label = self._resolve_tags(payload)
         did = self.download.download_single(
             context=context,
             downloader=self.config['downloader'] or None,

@@ -135,17 +135,22 @@ def make_form(config, sites, rule_groups):
     defaults['feed_count'] = count
 
     nodes = [
-        _heading('运行设置', 'mdi-tune'),
-        _surface([_node('VCardText', content=[
-            _row([
-                _field('enabled', '启用插件', component='VSwitch'),
-                _field('dry_run', '仅观察模式', '开启后只择优展示，不提交下载器，适合首次验证规则。', component='VSwitch'),
+        _surface([
+            _node('VCardTitle', props={'class': 'py-3 px-4'}, content=[
+                _heading('运行设置', 'mdi-tune'),
             ]),
-            _text('按轮询计划聚合 RSS 候选，支持单集择优、整季终版与蓝光跨代洗版。',
-                  'text-caption text-medium-emphasis'),
-        ])]),
+            _node('VDivider'),
+            _node('VCardText', content=[
+                _row([
+                    _field('enabled', '启用插件', component='VSwitch'),
+                    _field('dry_run', '仅观察模式', '开启后只择优展示，不提交下载器，适合首次验证规则。', component='VSwitch'),
+                ]),
+                _text('按轮询计划聚合 RSS 候选，支持单集择优、整季终版与蓝光跨代洗版。',
+                      'text-caption text-medium-emphasis'),
+            ]),
+        ]),
         _heading('RSS 来源', 'mdi-rss'),
-        _text('展开「添加 RSS」填写后保存。清空地址删除；关闭开关停用。支持带 [副标题] 的 RSS 链接。',
+        _text('所有来源默认折叠，点击展开编辑。展开「添加 RSS」填写后保存；清空地址删除。',
               'text-caption text-medium-emphasis mb-3'),
     ]
     if at_capacity:
@@ -153,11 +158,12 @@ def make_form(config, sites, rule_groups):
                            'text-caption text-medium-emphasis mb-3'))
 
     policy_labels = {p['value']: p['title'].split(' · ')[0] for p in POLICIES}
+    feed_panels = []
     for i in range(count):
         prefix = f'feed_{i}_'
         for key, value in {
             'url': '', 'site': None, 'enabled': True, 'name': '',
-            'policy': 'auto', 'rules': [],
+            'policy': 'auto', 'tags': '', 'rules': [],
         }.items():
             defaults.setdefault(prefix + key, deepcopy(value))
         empty = not str(defaults[prefix + 'url'] or '').strip()
@@ -173,36 +179,41 @@ def make_form(config, sites, rule_groups):
                    component='VTextarea', rows=2, autoGrow=True),
             _field(prefix + 'site', '站点', '使用 Neo 已配置的站点。',
                    component='VSelect', items=deepcopy(sites or [])),
-            _field(prefix + 'policy', '优选策略', '自动分类或固定日番、国漫、国产剧、剧集策略。',
+            _field(prefix + 'policy', '优选策略', '自动分类或固定日番、国漫、国产剧、剧集、综艺策略。',
                    component='VSelect', items=deepcopy(POLICIES)),
+            _field(prefix + 'tags', '来源标签', '可选；区分不同站点任务（如 AUD、HH），留空沿用全局任务标签。'),
             _field(prefix + 'rules', '附加规则组', '可选；留空沿用 Neo 分类规则。',
                    component='VSelect', items=deepcopy(rule_groups or []),
                    multiple=True, chips=True, closableChips=True),
         ])]
         if empty:
-            nodes.append(_node('VExpansionPanels', props={
-                'class': 'mb-4', 'variant': 'accordion', 'elevation': 0,
-            }, content=[_node('VExpansionPanel', props={
-                'elevation': 0, 'rounded': 'lg', 'style': dict(SURFACE),
-            }, content=[
-                _node('VExpansionPanelTitle', content=[
-                    _node('VIcon', props={'icon': 'mdi-plus', 'size': 18, 'class': 'mr-2'}),
-                    _text(title, 'text-body-2 font-weight-medium'),
-                ]),
-                _node('VExpansionPanelText', content=fields),
-            ])]))
+            panel_title = [
+                _node('VIcon', props={'icon': 'mdi-plus', 'size': 18, 'class': 'mr-2'}),
+                _text(title, 'text-body-2 font-weight-medium'),
+            ]
         else:
             p_badge = policy_labels.get(defaults[prefix + 'policy'], '自动分类')
-            nodes.append(_surface([
-                _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 py-3 px-4'}, content=[
-                    _heading(title, 'mdi-rss'),
+            f_tags = str(defaults[prefix + 'tags'] or '').strip()
+            panel_title = [
+                _node('div', props={'class': 'd-flex align-center flex-wrap ga-2'}, content=[
+                    _node('VIcon', props={'icon': 'mdi-rss', 'size': 18}),
+                    _text(title, 'text-body-2 font-weight-medium'),
                     _node('VChip', text=p_badge, props={'size': 'small', 'variant': 'tonal'}),
+                    *([_node('VChip', text=f_tags, props={'size': 'small', 'variant': 'tonal'})] if f_tags else []),
                     _node('VChip', text='已启用' if defaults[prefix + 'enabled'] else '已停用',
                           props={'size': 'small', 'variant': 'tonal'}),
                 ]),
-                _node('VDivider'),
-                _node('VCardText', content=fields),
-            ]))
+            ]
+        feed_panels.append(_node('VExpansionPanel', props={
+            'elevation': 0, 'rounded': 'lg', 'style': dict(SURFACE),
+        }, content=[
+            _node('VExpansionPanelTitle', content=panel_title),
+            _node('VExpansionPanelText', content=fields),
+        ]))
+    if feed_panels:
+        nodes.append(_node('VExpansionPanels', props={
+            'class': 'mb-4', 'variant': 'accordion', 'elevation': 0,
+        }, content=feed_panels))
 
     advanced_defaults = {
         'enabled': False,
@@ -258,8 +269,8 @@ def make_form(config, sites, rule_groups):
         _panel('轮询与下载', [_row([
             _field('cron', '轮询计划', 'Cron 表达式，默认每 5 分钟。'),
             _field('downloader', '下载器', '填写 Neo 中已配置的下载器名称；留空用默认。'),
-            _field('tags', '任务标签', '提交单集下载时使用的标签。'),
-            _field('pack_tags', '整季标签', '可选；整季终版与蓝光洗版专用标签，留空沿用任务标签。'),
+            _field('tags', '默认任务标签', '来源未单独设置标签时使用的兜底标签。'),
+            _field('pack_tags', '整季附加标签', '可选；整季/洗版包自动追加的标签（与来源标签合并）。'),
             _field('allow_subdomains', '允许子域', '允许 RSS 与站点使用同根域子域名（如 rss. / dl.）。', component='VSwitch'),
             _field('follow_proxy', '跟随代理', '拉取 RSS 时使用 Neo 或环境配置的代理。', component='VSwitch'),
         ])]),

@@ -141,6 +141,7 @@ def normalize(config):
         sid = int(d.get(p + 'site') or 0)
         policy = d.get(p + 'policy') or 'auto'
         rules = d.get(p + 'rules') or []
+        feed_tags = str(d.get(p + 'tags') or '').strip()
         if sid <= 0 or policy not in _VALID_POLICIES:
             raise ValueError('请选择已配置站点与优选策略')
         if not isinstance(rules, list) or any(not isinstance(r, str) for r in rules):
@@ -159,6 +160,7 @@ def normalize(config):
             'enabled': bool(d.get(p + 'enabled', True)),
             'policy': policy,
             'rules': rules,
+            'tags': feed_tags,
         })
     d['feeds'] = feeds
     return d
