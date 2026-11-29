@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert 'RSS 地址' in str(form)
     assert '制作组' not in str(defaults)  # no candidate details hidden in saved defaults
     page=plugin.get_page()
-    assert 'RSS优选订阅' in str(page)
+    # Neo's dialog owns the plugin title; the page must not duplicate it.
+    assert '最近提交' in str(page) and '暂无提交记录' in str(page)
     assert 'selection.sqlite3' not in str(page)
     plugin.stop_service()
     assert plugin.get_service()==[]
