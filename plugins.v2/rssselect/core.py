@@ -1,4 +1,4 @@
-"""Offline RSS episode selection; no Neo imports or network operations."""
+"""Offline RSS episode & season-pack selection; no Neo imports or network operations."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -11,11 +11,25 @@ import sqlite3
 from typing import Any
 import uuid
 
-SCHEMA_VERSION = 1
-KINDS = frozenset({"anime", "donghua", "live_action"})
+SCHEMA_VERSION = 2
+KINDS = frozenset({"anime", "donghua", "cn_drama", "live_action"})
+SCOPE_TYPES = frozenset({"episode", "range", "season"})
+BASE_SOURCES = frozenset({"CR", "LINETV", "Baha"})
+ALL_ANIME_SOURCES = frozenset({"CR", "AMZN", "NF", "LINETV", "Baha", "Viu"})
 SOURCE_ORDER = {"CR": 0, "LINETV": 1, "Baha": 2}
+MEDIUM_RANKS = {
+    "uhd_remux": 50,
+    "uhd_bluray": 45,
+    "bd_remux": 40,
+    "bd_encode": 30,
+    "webdl": 20,
+    "other": 10,
+}
+HIGH_SERIES_PLATFORMS = frozenset({"NF", "DSNP", "AMZN", "MAX", "ATV", "FRIDAY"})
+LOW_SERIES_PLATFORMS = frozenset({"VIU"})
 MAX_ATTEMPTS = 3  # initial submission plus at most two definite-failure retries
 RETRY_SECONDS = 1800
+EARLY_CONFIRM_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -31,13 +45,37 @@ class Candidate:
     resolution: int = 0
     neo_priority: float = 0
     payload: dict[str, Any] = field(default_factory=dict, repr=False)
+    scope_type: str = "episode"
+    episode_end: int | None = None
+    size: int = 0
+    medium: str = "webdl"
+    hdr_tier: int = 1
+    hq: bool = False
+    fps60: bool = False
+    sdre: bool = False
+    codec_rank: int = 0
+    audio_rank: int = 0
+    official: bool = False
+    platform: str = ""
 
     @property
     def work_key(self):
-        values = (self.tmdb_id, self.season, self.episode)
-        if (self.tmdb_reliable is not True or self.episode_valid is not True
-                or any(type(v) is not int or v <= 0 for v in values)):
+        if self.tmdb_reliable is not True or self.episode_valid is not True:
             return None
+        if self.scope_type not in SCOPE_TYPES:
+            return None
+        if type(self.tmdb_id) is not int or self.tmdb_id <= 0:
+            return None
+        if type(self.season) is not int or self.season <= 0:
+            return None
+        if self.scope_type == "season":
+            return f"tv:{self.tmdb_id}:{self.season}:season"
+        if type(self.episode) is not int or self.episode <= 0:
+            return None
+        if self.scope_type == "range":
+            if type(self.episode_end) is not int or self.episode_end <= self.episode:
+                return None
+            return f"tv:{self.tmdb_id}:{self.season}:{self.episode}-{self.episode_end}"
         return f"tv:{self.tmdb_id}:{self.season}:{self.episode}"
 
 
@@ -53,72 +91,170 @@ class Claim:
     work_key: str
     token: str
     candidate: Candidate = field(repr=False)
+    is_upgrade: bool = False
+    competing_count: int = 1
 
 
 def _digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _source_rank(candidate):
-    return SOURCE_ORDER.get(candidate.source, 3)
+def _medium_rank(candidate: Candidate) -> int:
+    return MEDIUM_RANKS.get(candidate.medium, 20)
 
 
-def _choose(kind, candidates):
-    if kind == "donghua":
-        chosen = min(candidates, key=lambda c: (-c.resolution, _source_rank(c), c.item_id))
-        return chosen, 3600
-    if kind == "live_action":
-        return min(candidates, key=lambda c: (-c.neo_priority, c.item_id)), 3600
-    chosen = min(candidates, key=lambda c: (_source_rank(c), c.item_id))
-    return chosen, 0 if chosen.source == "CR" else 1800
+def _cn_tier(candidate: Candidate) -> int:
+    plat = (candidate.platform or candidate.source or "").upper()
+    if candidate.resolution >= 2160:
+        if plat == "YK":
+            return 4 if candidate.hq else 2
+        if plat == "TX":
+            if candidate.fps60 and candidate.hdr_tier >= 2:
+                return 4
+            if candidate.hdr_tier >= 4:
+                return 3
+            return 2
+        return 4 if candidate.hdr_tier >= 2 else 2
+    if candidate.resolution >= 1080:
+        return 1 if candidate.hq else 0
+    return -1
+
+
+def _donghua_tier(candidate: Candidate) -> int:
+    if candidate.resolution >= 2160:
+        if candidate.hdr_tier >= 4:
+            return 5
+        if candidate.hdr_tier >= 2:
+            return 4
+        if candidate.codec_rank == 1 and not candidate.sdre:
+            return 3
+        if candidate.sdre:
+            return 2
+        return 1
+    return 0
+
+
+def _series_platform_tier(candidate: Candidate) -> int:
+    plat = (candidate.platform or candidate.source or "").upper()
+    if plat in HIGH_SERIES_PLATFORMS:
+        return 2
+    if plat in LOW_SERIES_PLATFORMS:
+        return 0
+    return 1
+
+
+def _load_candidate(raw: str) -> Candidate:
+    data = json.loads(raw)
+    valid = {f for f in Candidate.__dataclass_fields__}
+    return Candidate(**{k: v for k, v in data.items() if k in valid})
 
 
 class Store:
     """Private standalone SQLite state. Every operation owns its connection."""
 
-    def __init__(self, path, *, wait_anime=1800, wait_donghua=3600, wait_series=3600, source_order=('CR', 'LINETV', 'Baha')):
-        waits = (wait_anime, wait_donghua, wait_series)
+    def __init__(
+        self,
+        path,
+        *,
+        wait_anime=1800,
+        wait_donghua=3600,
+        wait_cn=3600,
+        wait_series=3600,
+        wait_pack=1200,
+        source_order=("CR", "LINETV", "Baha"),
+        allow_bluray_upgrade=True,
+    ):
+        waits = (wait_anime, wait_donghua, wait_cn, wait_series, wait_pack)
         if any(type(x) is not int or not 0 <= x <= 86400 for x in waits):
-            raise ValueError('invalid selection wait')
-        if len(source_order) != 3 or set(source_order) != set(SOURCE_ORDER):
-            raise ValueError('invalid source order')
-        self.waits = dict(zip(('anime', 'donghua', 'live_action'), waits))
-        self.source_order = {source: rank for rank, source in enumerate(source_order)}
+            raise ValueError("invalid selection wait")
+        normalized_order = tuple(source_order)
+        if (
+            len(normalized_order) != len(set(normalized_order))
+            or not BASE_SOURCES.issubset(set(normalized_order))
+            or not set(normalized_order).issubset(ALL_ANIME_SOURCES)
+        ):
+            raise ValueError("invalid source order")
+        self.waits = {
+            "anime": wait_anime,
+            "donghua": wait_donghua,
+            "cn_drama": wait_cn,
+            "live_action": wait_series,
+        }
+        self.wait_pack = wait_pack
+        self.allow_bluray_upgrade = bool(allow_bluray_upgrade)
+        self.source_order = {source: rank for rank, source in enumerate(normalized_order)}
+        # Top-tier fast sources: first entry always immediate; if AMZN/NF are placed
+        # ahead of LINETV in an extended order, treat them as immediate top tier too.
+        linetv_rank = self.source_order["LINETV"]
+        self.fast_anime_sources = {
+            s for s, r in self.source_order.items()
+            if r == 0 or (len(normalized_order) > 3 and s in {"CR", "AMZN", "NF"} and r < linetv_rank)
+        }
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
         os.close(fd)
-        os.chmod(self.path, 0o600)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
         with self._transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise ValueError("unsupported RSS selection schema")
-            tables = {row[0] for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-            expected = {"feeds", "seen", "works", "candidates"}
-            if (version == 0 and tables) or (version == SCHEMA_VERSION and tables != expected):
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            expected_v1 = {"feeds", "seen", "works", "candidates"}
+            expected_v2 = {"feeds", "seen", "works", "candidates", "ignored"}
+            if version == 0 and tables:
                 raise ValueError("foreign RSS selection schema")
-            schema = '''
-                CREATE TABLE IF NOT EXISTS feeds (feed_hash TEXT PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS seen (
-                    feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL,
-                    PRIMARY KEY(feed_hash, item_hash));
-                CREATE TABLE IF NOT EXISTS works (
-                    work_key TEXT PRIMARY KEY, kind TEXT NOT NULL,
-                    first_seen REAL NOT NULL, state TEXT NOT NULL DEFAULT 'waiting',
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    retry_after REAL, token TEXT, chosen TEXT);
-                CREATE TABLE IF NOT EXISTS candidates (
-                    work_key TEXT NOT NULL, feed_hash TEXT NOT NULL,
-                    item_hash TEXT NOT NULL, data TEXT NOT NULL,
-                    PRIMARY KEY(work_key, feed_hash, item_hash));
-                PRAGMA user_version=1;
-            '''
-            # executescript() implicitly commits: execute statements separately so
-            # schema initialization also remains inside BEGIN IMMEDIATE.
-            for statement in schema.split(";"):
-                if statement.strip():
-                    db.execute(statement)
+            if version == 1 and tables != expected_v1:
+                raise ValueError("foreign RSS selection schema")
+            if version == SCHEMA_VERSION and tables != expected_v2:
+                raise ValueError("foreign RSS selection schema")
+            if version == 0:
+                schema = """
+                    CREATE TABLE IF NOT EXISTS feeds (feed_hash TEXT PRIMARY KEY);
+                    CREATE TABLE IF NOT EXISTS seen (
+                        feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL,
+                        PRIMARY KEY(feed_hash, item_hash));
+                    CREATE TABLE IF NOT EXISTS works (
+                        work_key TEXT PRIMARY KEY, kind TEXT NOT NULL,
+                        scope_type TEXT NOT NULL DEFAULT 'episode',
+                        first_seen REAL NOT NULL, state TEXT NOT NULL DEFAULT 'waiting',
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        retry_after REAL, token TEXT, chosen TEXT,
+                        best_tier INTEGER NOT NULL DEFAULT 0);
+                    CREATE TABLE IF NOT EXISTS candidates (
+                        work_key TEXT NOT NULL, feed_hash TEXT NOT NULL,
+                        item_hash TEXT NOT NULL, data TEXT NOT NULL,
+                        PRIMARY KEY(work_key, feed_hash, item_hash));
+                    CREATE TABLE IF NOT EXISTS ignored (
+                        feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL,
+                        until REAL, reason TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(feed_hash, item_hash));
+                    PRAGMA user_version=2;
+                """
+                for statement in schema.split(";"):
+                    if statement.strip():
+                        db.execute(statement)
+            elif version == 1:
+                cols = {row[1] for row in db.execute("PRAGMA table_info(works)")}
+                if "scope_type" not in cols:
+                    db.execute("ALTER TABLE works ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'episode'")
+                if "best_tier" not in cols:
+                    db.execute("ALTER TABLE works ADD COLUMN best_tier INTEGER NOT NULL DEFAULT 0")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS ignored ("
+                    "feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, "
+                    "until REAL, reason TEXT NOT NULL DEFAULT '', "
+                    "PRIMARY KEY(feed_hash, item_hash))"
+                )
+                db.execute("PRAGMA user_version=2")
 
     @contextmanager
     def _transaction(self):
@@ -136,23 +272,124 @@ class Store:
 
     def is_initialized(self, feed_id):
         with self._transaction() as db:
-            return bool(db.execute('SELECT 1 FROM feeds WHERE feed_hash=?', (_digest(feed_id),)).fetchone())
+            return bool(db.execute("SELECT 1 FROM feeds WHERE feed_hash=?", (_digest(feed_id),)).fetchone())
 
-    def fresh_ids(self, feed_id, item_ids):
+    def fresh_ids(self, feed_id, item_ids, *, now=None):
+        feed_hash = _digest(feed_id)
         with self._transaction() as db:
-            known = {row[0] for row in db.execute('SELECT item_hash FROM seen WHERE feed_hash=?', (_digest(feed_id),))}
+            known = {row[0] for row in db.execute("SELECT item_hash FROM seen WHERE feed_hash=?", (feed_hash,))}
+            ignored_rows = db.execute("SELECT item_hash, until FROM ignored WHERE feed_hash=?", (feed_hash,)).fetchall()
+            for row in ignored_rows:
+                until = row["until"]
+                if until is None or (now is not None and now < until):
+                    known.add(row["item_hash"])
         return {iid for iid in item_ids if _digest(iid) not in known}
 
-    def _choose(self, kind, candidates):
-        source_rank = lambda c: self.source_order.get(c.source, 3)
-        if kind == 'donghua':
-            selected = min(candidates, key=lambda c: (-c.resolution, -c.neo_priority, source_rank(c), c.item_id))
-        elif kind == 'live_action':
-            selected = min(candidates, key=lambda c: (-c.neo_priority, c.item_id))
-        else:
-            selected = min(candidates, key=lambda c: (source_rank(c), -c.neo_priority, c.item_id))
-        delay = 0 if kind == 'anime' and source_rank(selected) == 0 else self.waits[kind]
-        return selected, delay
+    def mark_ignored(self, feed_id, item_id, *, until=None, reason=""):
+        """Record deterministic reject (until=None) or temporary hold backoff (until=epoch)."""
+        with self._transaction() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO ignored(feed_hash, item_hash, until, reason) VALUES(?,?,?,?)",
+                (_digest(feed_id), _digest(item_id), until, str(reason or "")[:120]),
+            )
+
+    def _source_rank(self, candidate: Candidate) -> int:
+        return self.source_order.get(candidate.source, len(self.source_order))
+
+    def _rank_key(self, kind: str, candidate: Candidate):
+        mrank = _medium_rank(candidate)
+        srank = self._source_rank(candidate)
+        official = 1 if candidate.official else 0
+        if kind == "anime":
+            return (
+                -mrank,
+                srank,
+                -official,
+                -candidate.codec_rank,
+                -candidate.audio_rank,
+                -candidate.neo_priority,
+                -candidate.size,
+                candidate.item_id,
+            )
+        if kind == "cn_drama":
+            return (
+                -mrank,
+                -_cn_tier(candidate),
+                -candidate.hdr_tier,
+                -(1 if candidate.fps60 else 0),
+                -(1 if candidate.hq else 0),
+                -official,
+                -candidate.audio_rank,
+                -candidate.neo_priority,
+                -candidate.size,
+                candidate.item_id,
+            )
+        if kind == "donghua":
+            return (
+                -mrank,
+                -candidate.resolution,
+                -_donghua_tier(candidate),
+                -candidate.neo_priority,
+                -candidate.audio_rank,
+                -candidate.size,
+                srank,
+                candidate.item_id,
+            )
+        # live_action / series
+        return (
+            -mrank,
+            -candidate.resolution,
+            -candidate.hdr_tier,
+            -candidate.neo_priority,
+            -_series_platform_tier(candidate),
+            -official,
+            -candidate.audio_rank,
+            -candidate.size,
+            candidate.item_id,
+        )
+
+    def _delay(self, kind: str, chosen: Candidate) -> int:
+        mrank = _medium_rank(chosen)
+        if chosen.scope_type in ("season", "range"):
+            wait = self.wait_pack
+            plat = (chosen.platform or chosen.source or "").upper()
+            top_pack = (
+                mrank >= 40
+                or (chosen.resolution >= 2160 and chosen.hdr_tier >= 4)
+                or (plat == "YK" and chosen.resolution >= 2160 and chosen.hq and chosen.hdr_tier >= 4)
+                or (plat == "TX" and chosen.resolution >= 2160 and chosen.fps60 and chosen.hdr_tier >= 2)
+            )
+            return min(EARLY_CONFIRM_SECONDS, wait) if top_pack else wait
+
+        wait = self.waits[kind]
+        if kind == "anime":
+            if mrank >= 40:
+                return min(EARLY_CONFIRM_SECONDS, wait)
+            return 0 if chosen.source in self.fast_anime_sources else wait
+
+        if kind == "cn_drama":
+            plat = (chosen.platform or chosen.source or "").upper()
+            is_top = (
+                mrank >= 40
+                or (plat == "YK" and chosen.resolution >= 2160 and chosen.hq and chosen.hdr_tier >= 4)
+                or (plat == "TX" and chosen.resolution >= 2160 and chosen.fps60 and chosen.hdr_tier >= 2)
+                or (plat not in ("YK", "TX") and chosen.resolution >= 2160 and chosen.hdr_tier >= 4)
+            )
+            return 0 if is_top else wait
+
+        if kind == "donghua":
+            if mrank >= 40 or (chosen.resolution >= 2160 and chosen.hdr_tier >= 2):
+                return min(EARLY_CONFIRM_SECONDS, wait)
+            return wait
+
+        # live_action / series
+        if mrank >= 40 or (chosen.resolution >= 2160 and chosen.hdr_tier >= 4):
+            return 0
+        return wait
+
+    def _choose(self, kind: str, candidates: list[Candidate]):
+        selected = min(candidates, key=lambda c: self._rank_key(kind, c))
+        return selected, self._delay(kind, selected)
 
     def ingest_batch(self, polls, *, now):
         """Persist all successful feeds in one transaction before selection."""
@@ -161,44 +398,95 @@ class Store:
                 if not poll.ok:
                     continue
                 feed = _digest(poll.feed_id)
-                baseline = not db.execute(
-                    "SELECT 1 FROM feeds WHERE feed_hash=?", (feed,)).fetchone()
+                baseline = not db.execute("SELECT 1 FROM feeds WHERE feed_hash=?", (feed,)).fetchone()
                 for candidate in poll.items:
                     item = _digest(candidate.item_id)
-                    fresh = db.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)",
-                                       (feed, item)).rowcount
+                    fresh = db.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)", (feed, item)).rowcount
+                    db.execute("DELETE FROM ignored WHERE feed_hash=? AND item_hash=?", (feed, item))
                     key = candidate.work_key
                     if baseline or not fresh or key is None or candidate.kind not in KINDS:
                         continue
-                    db.execute("INSERT OR IGNORE INTO works(work_key,kind,first_seen) VALUES(?,?,?)",
-                               (key, candidate.kind, now))
-                    db.execute("INSERT OR IGNORE INTO candidates VALUES(?,?,?,?)",
-                               (key, feed, item, json.dumps(asdict(candidate))))
+                    existing = db.execute(
+                        "SELECT state, best_tier, scope_type FROM works WHERE work_key=?", (key,)
+                    ).fetchone()
+                    if existing is None:
+                        db.execute(
+                            "INSERT INTO works(work_key,kind,scope_type,first_seen) VALUES(?,?,?,?)",
+                            (key, candidate.kind, candidate.scope_type, now),
+                        )
+                    elif (
+                        self.allow_bluray_upgrade
+                        and candidate.scope_type in ("season", "range")
+                        and existing["state"] == "submitted"
+                        and _medium_rank(candidate) >= 30
+                        and _medium_rank(candidate) > int(existing["best_tier"] or 0)
+                    ):
+                        # Higher-tier BluRay/REMUX season pack upgrades an earlier pack.
+                        db.execute("DELETE FROM candidates WHERE work_key=?", (key,))
+                        db.execute(
+                            "UPDATE works SET kind=?, scope_type=?, first_seen=?, state='waiting', "
+                            "attempts=0, retry_after=NULL, token=NULL WHERE work_key=?",
+                            (candidate.kind, candidate.scope_type, now, key),
+                        )
+                    db.execute(
+                        "INSERT OR IGNORE INTO candidates VALUES(?,?,?,?)",
+                        (key, feed, item, json.dumps(asdict(candidate))),
+                    )
                 db.execute("INSERT OR IGNORE INTO feeds VALUES(?)", (feed,))
 
-    def claim_ready(self, *, now, active_feeds=None):
-        """Reserve ready episodes only from currently enabled feeds."""
+    def _ready_entries(self, db, *, now, active_feeds=None):
         allowed = None if active_feeds is None else {_digest(f) for f in active_feeds}
+        works = db.execute(
+            "SELECT * FROM works WHERE state='waiting' OR "
+            "(state='failed' AND attempts<? AND retry_after<=?) ORDER BY work_key",
+            (MAX_ATTEMPTS, now),
+        ).fetchall()
+        ready = []
+        for work in works:
+            rows = db.execute("SELECT feed_hash,data FROM candidates WHERE work_key=?", (work["work_key"],))
+            candidates = [
+                _load_candidate(row["data"])
+                for row in rows
+                if allowed is None or row["feed_hash"] in allowed
+            ]
+            if not candidates:
+                continue
+            chosen, delay = self._choose(work["kind"], candidates)
+            if now - work["first_seen"] < delay:
+                continue
+            ranked = sorted(candidates, key=lambda c: self._rank_key(work["kind"], c))
+            ready.append((work, chosen, ranked))
+        return ready
+
+    def claim_ready(self, *, now, active_feeds=None):
+        """Reserve ready episodes/packs only from currently enabled feeds."""
         claims = []
         with self._transaction() as db:
-            works = db.execute(
-                "SELECT * FROM works WHERE state='waiting' OR "
-                "(state='failed' AND attempts<? AND retry_after<=?) ORDER BY work_key",
-                (MAX_ATTEMPTS, now)).fetchall()
-            for work in works:
-                rows = db.execute("SELECT feed_hash,data FROM candidates WHERE work_key=?", (work["work_key"],))
-                candidates = [Candidate(**json.loads(row['data'])) for row in rows if allowed is None or row['feed_hash'] in allowed]
-                if not candidates:
-                    continue
-                chosen, delay = self._choose(work["kind"], candidates)
-                if now - work["first_seen"] < delay:
-                    continue
+            for work, chosen, ranked in self._ready_entries(db, now=now, active_feeds=active_feeds):
                 token = uuid.uuid4().hex
+                is_upgrade = bool(int(work["best_tier"] or 0) > 0 and _medium_rank(chosen) > int(work["best_tier"] or 0))
                 db.execute(
                     "UPDATE works SET state='unknown', attempts=attempts+1, token=?, chosen=? WHERE work_key=?",
-                    (token, json.dumps(asdict(chosen)), work["work_key"]))
-                claims.append(Claim(work["work_key"], token, chosen))
+                    (token, json.dumps(asdict(chosen)), work["work_key"]),
+                )
+                claims.append(Claim(work["work_key"], token, chosen, is_upgrade=is_upgrade, competing_count=len(ranked)))
         return claims
+
+    def preview_ready(self, *, now, active_feeds=None):
+        """Dry-run evaluation: returns ready winners and losers without mutating work state."""
+        previews = []
+        with self._transaction() as db:
+            for work, chosen, ranked in self._ready_entries(db, now=now, active_feeds=active_feeds):
+                is_upgrade = bool(int(work["best_tier"] or 0) > 0 and _medium_rank(chosen) > int(work["best_tier"] or 0))
+                previews.append({
+                    "work_key": work["work_key"],
+                    "kind": work["kind"],
+                    "scope_type": work["scope_type"],
+                    "winner": chosen,
+                    "losers": ranked[1:],
+                    "is_upgrade": is_upgrade,
+                })
+        return previews
 
     def record_outcome(self, claim, outcome, *, now):
         """Finalize matching claim; failure means definitely not submitted."""
@@ -207,13 +495,78 @@ class Store:
         with self._transaction() as db:
             state = {"success": "submitted", "unknown": "unknown", "failure": "failed"}[outcome]
             retry_after = now + RETRY_SECONDS if outcome == "failure" else None
-            return bool(db.execute(
-                "UPDATE works SET state=?, retry_after=?, token=NULL "
-                "WHERE work_key=? AND token=? AND state='unknown'",
-                (state, retry_after, claim.work_key, claim.token)).rowcount)
+            if outcome == "success":
+                tier = _medium_rank(claim.candidate)
+                return bool(
+                    db.execute(
+                        "UPDATE works SET state=?, retry_after=NULL, token=NULL, "
+                        "best_tier=CASE WHEN ?>best_tier THEN ? ELSE best_tier END "
+                        "WHERE work_key=? AND token=? AND state='unknown'",
+                        (state, tier, tier, claim.work_key, claim.token),
+                    ).rowcount
+                )
+            return bool(
+                db.execute(
+                    "UPDATE works SET state=?, retry_after=?, token=NULL "
+                    "WHERE work_key=? AND token=? AND state='unknown'",
+                    (state, retry_after, claim.work_key, claim.token),
+                ).rowcount
+            )
+
+    def reset_work(self, work_key: str, *, action: str = "retry", now: float | None = None) -> bool:
+        """Manual operator recovery for stuck 'unknown' or 'failed' works."""
+        if action not in {"retry", "dismiss"}:
+            raise ValueError("action must be retry or dismiss")
+        with self._transaction() as db:
+            if action == "retry":
+                return bool(
+                    db.execute(
+                        "UPDATE works SET state='waiting', attempts=0, retry_after=NULL, token=NULL "
+                        "WHERE work_key=? AND state IN ('unknown', 'failed')",
+                        (work_key,),
+                    ).rowcount
+                )
+            return bool(
+                db.execute(
+                    "UPDATE works SET state='submitted', retry_after=NULL, token=NULL "
+                    "WHERE work_key=? AND state IN ('unknown', 'failed')",
+                    (work_key,),
+                ).rowcount
+            )
 
     def public_report(self):
         """Allowlisted identity/status only: never return item/feed IDs or payload."""
         with self._transaction() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT work_key, first_seen, state, attempts FROM works ORDER BY work_key")]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT work_key, first_seen, state, attempts FROM works ORDER BY work_key"
+                )
+            ]
+
+    def waiting_details(self, *, now, active_feeds=None):
+        """Return safe scheduling details for currently waiting works (countdown + PK roster)."""
+        allowed = None if active_feeds is None else {_digest(f) for f in active_feeds}
+        details = {}
+        with self._transaction() as db:
+            works = db.execute("SELECT * FROM works WHERE state='waiting' ORDER BY first_seen DESC").fetchall()
+            for work in works:
+                rows = db.execute("SELECT feed_hash,data FROM candidates WHERE work_key=?", (work["work_key"],))
+                candidates = [
+                    _load_candidate(row["data"])
+                    for row in rows
+                    if allowed is None or row["feed_hash"] in allowed
+                ]
+                if not candidates:
+                    continue
+                ranked = sorted(candidates, key=lambda c: self._rank_key(work["kind"], c))
+                chosen = ranked[0]
+                delay = self._delay(work["kind"], chosen)
+                remaining_sec = max(0, int((work["first_seen"] + delay) - now))
+                details[work["work_key"]] = {
+                    "remaining_sec": remaining_sec,
+                    "scope_type": work["scope_type"],
+                    "leader": chosen,
+                    "candidates": ranked,
+                }
+        return details

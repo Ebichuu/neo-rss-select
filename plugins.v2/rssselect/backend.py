@@ -1,125 +1,369 @@
 """MoviePilot Neo adapter. Network and downloads exist only behind this boundary."""
-import hashlib,ipaddress,re,socket,time
+import ipaddress
+import re
+import socket
+import time
 from urllib.parse import urlsplit
-from .config import PATH_KEYS,validate_url
-from .feedparse import parse_rss
-from .identity import single_episode,valid_episode
+from .config import PATH_KEYS, validate_url
+from .features import extract_features
+from .feedparse import _host_allowed, parse_rss
+from .identity import parse_scope, valid_scope
+
 
 class Held(ValueError):
     """A safe, human-readable reason without credentials."""
 
+
+class HeldPermanent(Held):
+    """Deterministic skip that should not be re-recognized on every poll."""
+
+
+class HeldTemporary(Held):
+    """Transient hold (e.g. TMDB not updated yet) eligible for backed-off retry."""
+
+
 class NeoBackend:
-    def __init__(self,plugin,config):
+    def __init__(self, plugin, config):
         from app.chain.download import DownloadChain
-        self.plugin=plugin;self.config=config;self.download=DownloadChain();self.contexts={};self.episode_cache={}
+        self.plugin = plugin
+        self.config = config
+        self.download = DownloadChain()
+        self.contexts = {}
+        self.episode_cache = {}
 
-    def site(self,site_id):
+    def site(self, site_id):
         from app.db.site_oper import SiteOper
-        row=SiteOper().get(site_id)
-        if row is None:raise Held('所选站点不存在，请先在Neo配置站点')
-        return row.to_dict() if hasattr(row,'to_dict') else {k:getattr(row,k,None) for k in ('id','name','domain','url','cookie','ua')}
+        row = SiteOper().get(site_id)
+        if row is None:
+            raise HeldTemporary('所选站点不存在，请先在Neo配置站点')
+        return (
+            row.to_dict()
+            if hasattr(row, 'to_dict')
+            else {k: getattr(row, k, None) for k in ('id', 'name', 'domain', 'url', 'cookie', 'ua')}
+        )
 
-    def fetch(self,feed):
+    def fetch(self, feed):
         import requests
-        site=self.site(feed['site_id']);host=validate_url(feed['url']);sitehost=urlsplit(site.get('url') or 'https://'+str(site.get('domain',''))).hostname
-        if host!=sitehost:raise Held('RSS域名与所选站点不符')
-        # Reject public-looking hostnames that resolve into a LAN/loopback address.
-        resolved=socket.getaddrinfo(host,None,type=socket.SOCK_STREAM)
-        if not resolved or any(not ipaddress.ip_address(r[4][0]).is_global for r in resolved):raise Held('RSS域名解析到非公网地址，已拒绝')
-        headers={'User-Agent':site.get('ua') or 'Mozilla/5.0'}
-        if site.get('cookie'):headers['Cookie']=site['cookie']
-        s=requests.Session();s.trust_env=False
-        with s.get(feed['url'],headers=headers,timeout=(10,25),allow_redirects=False,stream=True) as r:
-            if r.status_code!=200:raise Held('RSS请求未成功，HTTP '+str(r.status_code))
-            chunks=[];size=0
+        site = self.site(feed['site_id'])
+        host = validate_url(feed['url'])
+        sitehost = urlsplit(site.get('url') or 'https://' + str(site.get('domain', ''))).hostname
+        cfg = getattr(self, 'config', {}) or {}
+        allow_sub = bool(cfg.get('allow_subdomains', False))
+        if not _host_allowed(host, sitehost, allow_subdomains=allow_sub):
+            raise Held('RSS域名与所选站点不符')
+        resolved = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        if not resolved or any(not ipaddress.ip_address(r[4][0]).is_global for r in resolved):
+            raise Held('RSS域名解析到非公网地址，已拒绝')
+        headers = {'User-Agent': site.get('ua') or 'Mozilla/5.0'}
+        if site.get('cookie'):
+            headers['Cookie'] = site['cookie']
+        s = requests.Session()
+        s.trust_env = bool(cfg.get('follow_proxy', False))
+        proxies = None
+        if cfg.get('follow_proxy', False):
+            try:
+                from app.core.config import settings
+                proxies = getattr(settings, 'PROXY', None) or None
+            except Exception:
+                proxies = None
+        with s.get(
+            feed['url'],
+            headers=headers,
+            proxies=proxies,
+            timeout=(10, 25),
+            allow_redirects=False,
+            stream=True,
+        ) as r:
+            if r.status_code != 200:
+                raise Held('RSS请求未成功，HTTP ' + str(r.status_code))
+            chunks = []
+            size = 0
             for chunk in r.iter_content(65536):
-                size+=len(chunk)
-                if size>4*1024*1024:raise Held('RSS响应过大，已停止读取')
+                size += len(chunk)
+                if size > 4 * 1024 * 1024:
+                    raise Held('RSS响应过大，已停止读取')
                 chunks.append(chunk)
-        return parse_rss(b''.join(chunks),host)
+        return parse_rss(b''.join(chunks), host, allow_subdomains=allow_sub)
 
-    def recognize(self,item,feed,*,_with_context=False):
+    def recognize(self, item, feed, *, _with_context=False, now=None):
         from app.chain.media import MediaChain
         from app.chain.tmdb import TmdbChain
+        from app.core.context import Context, TorrentInfo
         from app.core.metainfo import MetaInfo
-        from app.core.context import Context,TorrentInfo
         from app.schemas.types import MediaType
-        meta=MetaInfo(title=item['title'],subtitle=item.get('description'))
-        pair=single_episode(meta.season_list,meta.episode_list)
-        if pair is None:raise Held('整季/多集包暂缓：需核对完整覆盖范围')
-        media=MediaChain().recognize_by_meta(meta,obtain_images=False)
-        if not media or not media.tmdb_id or media.type!=MediaType.TV:raise Held('未可靠识别到电视剧作品身份')
-        media=MediaChain().supplement_tmdb_info(media,meta);season,episode=pair;cache_key=(media.tmdb_id,season)
-        if cache_key not in self.episode_cache:self.episode_cache[cache_key]=TmdbChain().tmdb_episodes(tmdbid=media.tmdb_id,season=season)
-        if not valid_episode(self.episode_cache[cache_key],season,episode):raise Held('TMDB无此季集或元数据查询未确认；需核对篇章映射')
-        category=media.category
-        if category not in PATH_KEYS:raise Held('分类未覆盖：'+str(category))
-        policy=feed['policy']
-        if (policy=='anime' and category!='日番') or (policy=='donghua' and category!='国漫') or (policy=='series' and category in ('日番','国漫','欧美漫')):raise Held('不符合此RSS选择的媒体类别')
-        site=self.site(feed['site_id']);torrent=TorrentInfo(title=item['title'],description=item.get('description'),size=item.get('size',0),enclosure=item['url'],page_url=item.get('page_url',''),site=site['id'],site_name=site['name'],site_cookie=site.get('cookie'),site_ua=site.get('ua'))
-        # Reuse Neo rules, not a second unpublished whitelist. Category groups may not exist.
-        groups=feed.get('rules') or ['电视剧收藏前置',category]
-        if not self.plugin.chain.filter_torrents(rule_groups=groups,torrent_list=[torrent],mediainfo=media):raise Held('Neo优先级准入规则未通过')
-        context=Context(meta_info=meta,media_info=media,torrent_info=torrent)
-        payload={'item':item,'feed':{k:feed[k] for k in ('id','site_id','name','policy','rules')},'tmdbid':int(media.tmdb_id),'season':season,'episode':episode,'category':category,'title':media.title,'site':site['name']}
-        source_match=re.search(r'(?i)(?<![A-Za-z])(?:CR|CRUNCHYROLL|LINETV|BAHA)(?![A-Za-z])',item['title']);source=source_match.group().upper() if source_match else 'OTHER';source='CR' if source=='CRUNCHYROLL' else source
-        resolution=2160 if re.search(r'(?i)\b(?:2160p|4k)\b',item['title']) else 1080 if re.search(r'(?i)\b1080p\b',item['title']) else 0
-        if category=='国漫' and resolution<1080:raise Held('国漫未达到1080p/2160p准入')
-        result={'tmdbid':int(media.tmdb_id),'season':season,'episode':episode,'episode_valid':True,'source':source,'category':'anime' if category=='日番' else 'donghua' if category=='国漫' else 'series','resolution':resolution,'neo_priority':int(torrent.pri_order or 0),'title':item['title'],'payload':payload}
-        return (result,context) if _with_context else result
 
-    def context(self,payload):
-        # Validate persisted candidates once and submit that exact validated Context.
-        result,context=self.recognize(payload['item'],payload['feed'],_with_context=True)
-        if (result['tmdbid'],result['season'],result['episode'])!=(payload['tmdbid'],payload['season'],payload['episode']):raise Held('候选身份发生变化，已停止提交')
+        cfg = getattr(self, 'config', {}) or {}
+        max_age_days = int(cfg.get('max_age_days', 0) or 0)
+        published_at = item.get('published_at')
+        if max_age_days > 0 and isinstance(published_at, (int, float)):
+            ref_now = time.time() if now is None else now
+            if ref_now - published_at > max_age_days * 86400:
+                raise HeldPermanent(f'发布时间早于 {max_age_days} 天，已跳过旧种')
+
+        meta = MetaInfo(title=item['title'], subtitle=item.get('description'))
+        allow_pack = bool(cfg.get('allow_season_pack', True))
+        scope = parse_scope(meta.season_list, meta.episode_list, allow_season_pack=allow_pack)
+        if scope is None:
+            raise HeldPermanent('多季合集或无法确认季集范围，已暂缓')
+        scope_type, season, ep_start, ep_end = scope
+
+        media = MediaChain().recognize_by_meta(meta, obtain_images=False)
+        if not media or not media.tmdb_id or media.type != MediaType.TV:
+            raise HeldPermanent('未识别到电视剧作品身份')
+        media = MediaChain().supplement_tmdb_info(media, meta)
+
+        cache_key = (media.tmdb_id, season)
+        if cache_key not in self.episode_cache:
+            self.episode_cache[cache_key] = TmdbChain().tmdb_episodes(tmdbid=media.tmdb_id, season=season)
+        if not valid_scope(self.episode_cache[cache_key], scope):
+            raise HeldTemporary('TMDB无此季集或元数据未更新，稍后重试')
+
+        category = media.category
+        if category not in PATH_KEYS:
+            raise HeldPermanent('分类未覆盖：' + str(category))
+        policy = feed['policy']
+        if (
+            (policy == 'anime' and category != '日番')
+            or (policy == 'donghua' and category != '国漫')
+            or (policy == 'cn_drama' and category != '国产剧')
+            or (policy == 'series' and category in ('日番', '国漫', '欧美漫'))
+        ):
+            raise HeldPermanent('不符合此RSS选择的媒体类别')
+
+        site = self.site(feed['site_id'])
+        torrent = TorrentInfo(
+            title=item['title'],
+            description=item.get('description'),
+            size=item.get('size', 0),
+            enclosure=item['url'],
+            page_url=item.get('page_url', ''),
+            site=site['id'],
+            site_name=site['name'],
+            site_cookie=site.get('cookie'),
+            site_ua=site.get('ua'),
+        )
+        groups = feed.get('rules') or []
+        if groups:
+            filtered = self.plugin.chain.filter_torrents(rule_groups=groups, torrent_list=[torrent], mediainfo=media)
+            if not filtered:
+                raise HeldPermanent('Neo优先级准入规则未通过')
+            matched = filtered[0] if isinstance(filtered, (list, tuple)) and filtered else torrent
+        else:
+            # Optional category group check when user leaves rules blank; tolerate unconfigured groups.
+            filtered = self.plugin.chain.filter_torrents(rule_groups=[category], torrent_list=[torrent], mediainfo=media)
+            if not filtered:
+                raise HeldPermanent('Neo优先级准入规则未通过')
+            matched = filtered[0] if isinstance(filtered, (list, tuple)) and filtered else torrent
+
+        feats = extract_features(item['title'], item.get('size', 0))
+        if category == '国漫' and feats['resolution'] < 1080:
+            raise HeldPermanent('国漫未达到1080p/2160p准入')
+
+        context = Context(meta_info=meta, media_info=media, torrent_info=matched)
+        payload = {
+            'item': item,
+            'feed': {k: feed[k] for k in ('id', 'site_id', 'name', 'policy', 'rules')},
+            'tmdbid': int(media.tmdb_id),
+            'season': season,
+            'episode': ep_start,
+            'episode_end': ep_end,
+            'scope_type': scope_type,
+            'category': category,
+            'title': media.title,
+            'site': site['name'],
+            'size': feats['size'],
+            'medium': feats['medium'],
+        }
+        kind_key = (
+            'anime'
+            if category == '日番'
+            else 'donghua'
+            if category == '国漫'
+            else 'cn_drama'
+            if category == '国产剧'
+            else 'series'
+        )
+        result = {
+            'tmdbid': int(media.tmdb_id),
+            'season': season,
+            'episode': ep_start,
+            'episode_end': ep_end,
+            'scope_type': scope_type,
+            'episode_valid': True,
+            'source': feats['source'],
+            'platform': feats['platform'],
+            'category': kind_key,
+            'resolution': feats['resolution'],
+            'size': feats['size'],
+            'medium': feats['medium'],
+            'hdr_tier': feats['hdr_tier'],
+            'hq': feats['hq'],
+            'fps60': feats['fps60'],
+            'sdre': feats['sdre'],
+            'codec_rank': feats['codec_rank'],
+            'audio_rank': feats['audio_rank'],
+            'official': feats['official'],
+            'neo_priority': int(getattr(matched, 'pri_order', 0) or 0),
+            'title': item['title'],
+            'payload': payload,
+        }
+        return (result, context) if _with_context else result
+
+    def _context_key(self, payload):
+        item = payload.get('item') or {}
+        return (
+            str(item.get('id') or item.get('title') or ''),
+            payload.get('tmdbid'),
+            payload.get('season'),
+            payload.get('episode'),
+            payload.get('episode_end'),
+            payload.get('scope_type', 'episode'),
+        )
+
+    def context(self, payload):
+        # Validate persisted candidates once per backend instance and reuse that Context.
+        cache = getattr(self, 'contexts', None)
+        key = self._context_key(payload)
+        if isinstance(cache, dict) and key in cache:
+            return cache[key]
+        result, context = self.recognize(payload['item'], payload['feed'], _with_context=True)
+        expected = (
+            payload['tmdbid'],
+            payload['season'],
+            payload.get('episode'),
+            payload.get('episode_end', payload.get('episode') if payload.get('scope_type', 'episode') == 'episode' else None),
+            payload.get('scope_type', 'episode'),
+        )
+        actual = (
+            result['tmdbid'],
+            result['season'],
+            result['episode'],
+            result['episode_end'],
+            result['scope_type'],
+        )
+        if actual != expected:
+            raise Held('候选身份发生变化，已停止提交')
+        if isinstance(cache, dict):
+            cache[key] = context
         return context
 
-    def exists(self,payload):
-        context=self.context(payload)
-        exists=self.download.media_exists(context.media_info,raise_on_query_failure=True)
-        if exists and payload['episode'] in (exists.seasons or {}).get(payload['season'],[]):return True
-        # Check current downloader facts too; old submission history is not current inventory.
-        tasks=self.download.list_torrents(downloader=self.config['downloader'] or None,include_all_tags=True)
-        if tasks is None:raise Held('无法确认下载器当前任务')
+    def _title_names(self, context):
+        norm = lambda x: re.sub(r'[^\w]', '', str(x or '')).casefold()
+        media = context.media_info
+        candidates = (
+            getattr(context.meta_info, 'name', None),
+            getattr(media, 'title', None),
+            getattr(media, 'original_title', None),
+            getattr(media, 'en_title', None),
+        )
+        names = {norm(x) for x in candidates} - {''}
+        extra = getattr(media, 'names', None) or []
+        if isinstance(extra, (list, tuple, set)):
+            names |= {norm(x) for x in extra} - {''}
+        return names
+
+    def exists(self, payload):
+        context = self.context(payload)
+        scope_type = payload.get('scope_type', 'episode')
+        # Season/range final packs supersede earlier single-episode catches;
+        # deduplication across packs is handled by Store (work_key + best_tier).
+        if scope_type in ('season', 'range'):
+            tasks = self.download.list_torrents(
+                downloader=self.config['downloader'] or None,
+                include_all_tags=True,
+            )
+            if tasks is None:
+                raise Held('无法确认下载器当前任务')
+            target_title = re.sub(r'[^\w]', '', str((payload.get('item') or {}).get('title') or '')).casefold()
+            if target_title:
+                for task in tasks:
+                    if re.sub(r'[^\w]', '', str(task.title or '')).casefold() == target_title:
+                        return True
+            return False
+
+        exists = self.download.media_exists(context.media_info, raise_on_query_failure=True)
+        if exists and payload['episode'] in (exists.seasons or {}).get(payload['season'], []):
+            return True
+        tasks = self.download.list_torrents(
+            downloader=self.config['downloader'] or None,
+            include_all_tags=True,
+        )
+        if tasks is None:
+            raise Held('无法确认下载器当前任务')
         from app.core.metainfo import MetaInfo
-        norm=lambda x:re.sub(r'[^\w]','',str(x or '')).casefold()
-        names={norm(context.meta_info.name),norm(context.media_info.title)}-{''}
-        coverage_unknown=False
+        norm = lambda x: re.sub(r'[^\w]', '', str(x or '')).casefold()
+        names = self._title_names(context)
+        coverage_unknown = False
         for task in tasks:
-            meta=MetaInfo(title=task.title or '')
-            # Only exact title normalization and explicit episode coverage; never season-only pack.
-            if norm(meta.name) not in names or meta.begin_season!=payload['season']:
+            meta = MetaInfo(title=task.title or '')
+            if norm(meta.name) not in names or meta.begin_season != payload['season']:
                 continue
-            if payload['episode'] in (meta.episode_list or []):return True
+            if payload['episode'] in (meta.episode_list or []):
+                return True
             if not meta.episode_list:
-                files=self.download.torrent_files(tid=task.hash,downloader=task.downloader)
+                files = self.download.torrent_files(tid=task.hash, downloader=task.downloader)
                 if not files:
-                    coverage_unknown=True;continue
-                media_seen=False
+                    coverage_unknown = True
+                    continue
+                media_seen = False
                 for row in files:
-                    name=row.get('name','') if isinstance(row,dict) else getattr(row,'name','')
-                    if not isinstance(name,str) or not name:
-                        coverage_unknown=True;continue
-                    suffix=name.rsplit('.',1)[-1].lower()
-                    if suffix in ('nfo','txt','srt','ass','ssa','sub','idx','vtt','jpg','jpeg','png','webp','sfv'):continue
-                    if suffix not in ('mkv','mp4','m4v','avi','mov','wmv','ts','m2ts','mts','mpg','mpeg','vob','webm','flv','rmvb','iso'):
-                        coverage_unknown=True;continue
-                    media_seen=True
-                    try:fm=MetaInfo(title=name.rsplit('/',1)[-1])
+                    name = row.get('name', '') if isinstance(row, dict) else getattr(row, 'name', '')
+                    if not isinstance(name, str) or not name:
+                        coverage_unknown = True
+                        continue
+                    suffix = name.rsplit('.', 1)[-1].lower()
+                    if suffix in ('nfo', 'txt', 'srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'jpg', 'jpeg', 'png', 'webp', 'sfv'):
+                        continue
+                    if suffix not in ('mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'vob', 'webm', 'flv', 'rmvb', 'iso'):
+                        coverage_unknown = True
+                        continue
+                    media_seen = True
+                    try:
+                        fm = MetaInfo(title=name.rsplit('/', 1)[-1])
                     except Exception:
-                        coverage_unknown=True;continue
-                    episodes=fm.episode_list or []
-                    if type(fm.begin_season) is not int or fm.begin_season<=0 or not episodes or any(type(e) is not int or e<=0 for e in episodes):
-                        coverage_unknown=True;continue
-                    if fm.begin_season==payload['season'] and payload['episode'] in episodes:return True
-                if not media_seen:coverage_unknown=True
-        if coverage_unknown:raise Held('已有关联下载任务，但文件覆盖范围未确认')
+                        coverage_unknown = True
+                        continue
+                    episodes = fm.episode_list or []
+                    if (
+                        type(fm.begin_season) is not int
+                        or fm.begin_season <= 0
+                        or not episodes
+                        or any(type(e) is not int or e <= 0 for e in episodes)
+                    ):
+                        coverage_unknown = True
+                        continue
+                    if fm.begin_season == payload['season'] and payload['episode'] in episodes:
+                        return True
+                if not media_seen:
+                    coverage_unknown = True
+        if coverage_unknown:
+            raise Held('已有关联下载任务，但文件覆盖范围未确认')
         return False
 
-    def submit(self,payload):
-        context=self.context(payload);path=self.config.get(PATH_KEYS[payload['category']]) or None
-        did=self.download.download_single(context=context,downloader=self.config['downloader'] or None,save_path=path,label=self.config['tags'],username='RSS优选订阅',source='RssSelect')
-        if not did:return None
-        tasks=self.download.list_torrents(hashs=[str(did)],downloader=self.config['downloader'] or None,include_all_tags=True)
-        if not tasks or not any(str(t.hash).lower()==str(did).lower() for t in tasks):return None
+    def submit(self, payload):
+        context = self.context(payload)
+        path = self.config.get(PATH_KEYS[payload['category']]) or None
+        scope_type = payload.get('scope_type', 'episode')
+        label = (
+            (self.config.get('pack_tags') or self.config['tags'])
+            if scope_type in ('season', 'range')
+            else self.config['tags']
+        )
+        did = self.download.download_single(
+            context=context,
+            downloader=self.config['downloader'] or None,
+            save_path=path,
+            label=label,
+            username='RSS优选订阅',
+            source='RssSelect',
+        )
+        if not did:
+            return None
+        tasks = self.download.list_torrents(
+            hashs=[str(did)],
+            downloader=self.config['downloader'] or None,
+            include_all_tags=True,
+        )
+        if not tasks or not any(str(t.hash).lower() == str(did).lower() for t in tasks):
+            return None
         return str(did)
