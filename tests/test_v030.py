@@ -1,0 +1,218 @@
+"""Regression tests for v0.3.0 production audit hardening."""
+import importlib.util
+import pathlib
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1] / 'plugins.v2/rssselect'
+PKG_NAME = 'v030_test_plugin'
+if PKG_NAME not in sys.modules:
+    pkg = types.ModuleType(PKG_NAME)
+    pkg.__path__ = [str(ROOT)]
+    sys.modules[PKG_NAME] = pkg
+
+
+def load_mod(name):
+    full = f'{PKG_NAME}.{name}'
+    spec = importlib.util.spec_from_file_location(full, ROOT / f'{name}.py')
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[full] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class V030HardeningTests(unittest.TestCase):
+    def setUp(self):
+        self.core = load_mod('core')
+        self.feat = load_mod('features')
+        self.idmod = load_mod('identity')
+        self.rt = load_mod('runtime')
+        self.be = load_mod('backend')
+        self.ui = load_mod('ui')
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = pathlib.Path(self.temp.name) / 'state.sqlite'
+
+    def mk(self, item_id, title, size_mb, *, kind='live_action', scope_type='episode', season=1, episode=1, pri=1):
+        f = self.feat.extract_features(title, int(size_mb * 1024 * 1024))
+        return self.core.Candidate(
+            item_id=item_id, tmdb_id=500, season=season, episode=episode,
+            tmdb_reliable=True, episode_valid=True, kind=kind,
+            source=f['source'], resolution=f['resolution'], neo_priority=pri,
+            payload={'title': '剧目', 'season': season, 'episode': episode, 'scope_type': scope_type,
+                     'item': {'title': title, 'size': f['size']}, 'feed': {'id': 'f1', 'name': '观众', 'tags': 'OLD'}, 'site': '观众'},
+            scope_type=scope_type, size=f['size'], medium=f['medium'], hdr_tier=f['hdr_tier'],
+            hq=f['hq'], fps60=f['fps60'], sdre=f['sdre'], codec_rank=f['codec_rank'],
+            audio_rank=f['audio_rank'], official=f['official'], platform=f['platform'],
+        )
+
+    def test_cross_scope_unknown_freezes_same_season_until_reset(self):
+        store = self.core.Store(self.db, wait_anime=0, wait_pack=0)
+        store.ingest_batch([self.core.FeedPoll('f1', [])], now=0)
+        ep = self.mk('ep1', 'Show S01E01 1080p CR WEB-DL-ADWeb', 900, kind='anime', scope_type='episode', episode=1)
+        pack = self.mk('pk1', 'Show S01 1080p BluRay Remux-AnimeF@ADE', 50000, kind='anime', scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [ep])], now=10)
+        c1 = store.claim_ready(now=10)
+        self.assertEqual(len(c1), 1)
+        store.record_outcome(c1[0], 'unknown', now=11)
+
+        # Now a season pack for the SAME (tmdb_id=500, season=1) arrives -> must be frozen!
+        store.ingest_batch([self.core.FeedPoll('f1', [pack])], now=20)
+        self.assertEqual(store.claim_ready(now=9999), [])
+
+        # Once operator resolves the unknown episode, season pack unblocks
+        self.assertTrue(store.reset_work(c1[0].work_key, action='dismiss', now=100))
+        c2 = store.claim_ready(now=9999)
+        self.assertEqual(len(c2), 1)
+        self.assertEqual(c2[0].work_key, 'tv:500:1:season')
+
+    def test_upgrade_never_downgrades_if_higher_feed_disabled(self):
+        store = self.core.Store(self.db, wait_pack=600, allow_bluray_upgrade=True)
+        store.ingest_batch([self.core.FeedPoll('web', []), self.core.FeedPoll('bd', [])], now=0)
+        web_pack = self.mk('w1', 'Show S01 2026 2160p DSNP WEB-DL DV H265-ADWeb', 40000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('web', [web_pack])], now=10)
+        c1 = store.claim_ready(now=1000)
+        self.assertEqual(len(c1), 1)
+        store.record_outcome(c1[0], 'success', now=1001)
+
+        # Higher-tier BluRay Remux arrives on 'bd' feed -> reopens waiting
+        remux = self.mk('r1', 'Show S01 2026 1080p BluRay Remux AVC FLAC-AnimeF@ADE', 90000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('bd', [remux])], now=2000)
+        # Another low-tier WEB-DL arrives on 'web' feed while 'bd' gets disabled
+        web2 = self.mk('w2', 'Show S01 2026 1080p WEB-DL H264-ADWeb', 15000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('web', [web2])], now=2100)
+        # With 'bd' disabled, 'web' candidate has medium_rank(20) <= best_tier(20) -> MUST NOT claim!
+        self.assertEqual(store.claim_ready(now=99999, active_feeds=['web']), [])
+
+    def test_viu_low_bitrate_series_gets_extra_grace_window(self):
+        store = self.core.Store(self.db, wait_series=3000)  # 50m base
+        store.ingest_batch([self.core.FeedPoll('f1', [])], now=0)
+        viu = self.mk('v1', 'Hide and Seek S01E09 2026 1080p Viu WEB-DL H264 AAC-ADWeb', 800)
+        store.ingest_batch([self.core.FeedPoll('f1', [viu])], now=100)
+        # At +50m (3100), Viu must STILL wait (extra 40m grace = 5400s total)
+        self.assertEqual(store.claim_ready(now=3100), [])
+        # friDay arrives at +82m (5020) -> beats Viu and claims immediately after 50m base wait!
+        friday = self.mk('f2', 'Hide and Seek S01E09 2026 1080p friDay WEB-DL H264 AAC-DramaS@ADWeb', 4200)
+        store.ingest_batch([self.core.FeedPoll('f1', [friday])], now=5020)
+        claims = store.claim_ready(now=5020)
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0].candidate.item_id, 'f2')
+        self.assertEqual(len(claims[0].losers), 1)
+        self.assertEqual(claims[0].losers[0].item_id, 'v1')
+
+    def test_year_conflict_blocks_misidentified_show_but_allows_long_running(self):
+        # Case 1: 2026《反诈对决》误认成 2023《反诈风暴》 -> MUST conflict
+        eps_2023 = [{'season_number': 1, 'episode_number': 10, 'air_date': '2023-08-15'}]
+        self.assertTrue(self.idmod.year_conflict(2026, 2023, eps_2023, ('episode', 1, 10, 10)))
+
+        # Case 2: 2010《非你莫属》在 2026 年播 S2026E65 (标题标 2010，剧首播 2010) -> OK
+        eps_2026 = [{'season_number': 2026, 'episode_number': 65, 'air_date': '2026-11-29'}]
+        self.assertFalse(self.idmod.year_conflict(2010, 2010, eps_2026, ('episode', 2026, 65, 65)))
+
+        # Case 3: 2020《凡人修仙传》在 2026 年播 S01E202，若标题标 2026 但该集 air_date 为 2026 -> OK
+        eps_fr = [{'season_number': 1, 'episode_number': 202, 'air_date': '2026-11-28'}]
+        self.assertFalse(self.idmod.year_conflict(2026, 2020, eps_fr, ('episode', 1, 202, 202)))
+
+    def test_live_downloads_persist_losers_refresh_feed_config_and_audit_ignored(self):
+        class StubBackend:
+            def __init__(self):
+                self.items = {}
+                self.submitted = []
+
+            def fetch(self, f):
+                return self.items.get(f['id'], [])
+
+            def recognize(self, item, feed):
+                if item.get('bad'):
+                    raise self.be_err('未识别到电视剧作品身份')
+                f = self.feat_mod.extract_features(item['title'], item['size'])
+                return {
+                    'tmdbid': 900, 'season': 1, 'episode': 10, 'episode_end': 10, 'scope_type': 'episode',
+                    'episode_valid': True, 'source': f['source'], 'platform': f['platform'],
+                    'category': 'cn_drama', 'resolution': f['resolution'], 'size': f['size'],
+                    'medium': f['medium'], 'hdr_tier': f['hdr_tier'], 'hq': f['hq'], 'fps60': f['fps60'],
+                    'sdre': f['sdre'], 'codec_rank': f['codec_rank'], 'audio_rank': f['audio_rank'],
+                    'official': f['official'], 'neo_priority': 1, 'title': item['title'],
+                    'payload': {'title': '不为人知的故事', 'season': 1, 'episode': 10, 'scope_type': 'episode',
+                                'site': '观众', 'feed': {'id': feed['id'], 'name': feed['name'], 'tags': feed.get('tags', '')},
+                                'item': item, 'size': f['size']},
+                }
+
+            def exists(self, p):
+                return False
+
+            def submit(self, p):
+                self.submitted.append(p)
+                return 'a' * 40
+
+        b = StubBackend()
+        b.be_err = self.be.HeldPermanent
+        b.feat_mod = self.feat
+        with tempfile.TemporaryDirectory() as d:
+            cfg = {'feeds': [{'id': 'f1', 'enabled': True, 'name': '观众', 'tags': 'OLD_TAG', 'policy': 'auto', 'rules': []}],
+                   'wait_cn': 60, 'dry_run': False}
+            r = self.rt.Runtime(d, cfg, b)
+            r.run(now=0)
+            b.items['f1'] = [
+                {'id': 'bad', 'title': 'Unknown Short 2026', 'size': 100, 'bad': True},
+                {'id': 'low', 'title': 'Show S01E10 2026 1080p YK WEB-DL H264 AAC-ADWeb', 'size': 240_000_000},
+                {'id': 'hi', 'title': 'Show S01E10 2026 2160p YK HQ WEB-DL H265 DV AAC-ADWeb', 'size': 4_700_000_000},
+            ]
+            # Before claim, simulate user editing feed tag to NEW_TAG
+            cfg['feeds'][0]['tags'] = 'NEW_TAG'
+            snap = r.run(now=100)
+            self.assertEqual(len(b.submitted), 1)
+            self.assertEqual(b.submitted[0]['feed']['tags'], 'NEW_TAG')
+            self.assertEqual(len(snap['downloads']), 1)
+            self.assertEqual(len(snap['downloads'][0]['losers']), 1)
+            self.assertIn('1080p YK', snap['downloads'][0]['losers'][0]['resource_name'])
+            self.assertEqual(len(snap['skipped']), 1)
+            self.assertIn('Unknown Short 2026', snap['skipped'][0]['title'])
+
+            page = self.ui.make_page(snap, {'enabled': True}, [])
+            encoded = str(page)
+            self.assertIn('同池淘汰候选 · 1 条', encoded)
+            self.assertIn('近期跳过 / 过滤记录', encoded)
+
+    def test_hfr_feature_and_ui_icon_fixes(self):
+        title = 'Blossom in Darkness S01 2026 2160p YK WEB-DL H.265 HFR AAC2.0-HHWEB'
+        f = self.feat.extract_features(title, 3 * 1024**3)
+        self.assertTrue(f['hfr'])
+        self.assertTrue(f['fps60'])
+        specs, _ = self.ui._resource_parts(title)
+        self.assertIn('HFR', specs)
+
+        form, _ = self.ui.make_form({}, [], [])
+        self.assertNotIn('mdi-sliders-h', str(form))
+        self.assertIn('mdi-tune-vertical', str(form))
+
+    def test_v2_schema_migrates_to_v3(self):
+        db = sqlite3.connect(self.db)
+        try:
+            db.executescript(
+                "CREATE TABLE feeds (feed_hash TEXT PRIMARY KEY);"
+                "CREATE TABLE seen (feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, PRIMARY KEY(feed_hash, item_hash));"
+                "CREATE TABLE works (work_key TEXT PRIMARY KEY, kind TEXT NOT NULL, scope_type TEXT NOT NULL DEFAULT 'episode', "
+                "first_seen REAL NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', attempts INTEGER NOT NULL DEFAULT 0, "
+                "retry_after REAL, token TEXT, chosen TEXT, best_tier INTEGER NOT NULL DEFAULT 0);"
+                "CREATE TABLE candidates (work_key TEXT NOT NULL, feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, data TEXT NOT NULL, "
+                "PRIMARY KEY(work_key, feed_hash, item_hash));"
+                "CREATE TABLE ignored (feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, until REAL, reason TEXT NOT NULL DEFAULT '', "
+                "PRIMARY KEY(feed_hash, item_hash));"
+                "PRAGMA user_version=2;"
+            )
+            db.commit()
+        finally:
+            db.close()
+        store = self.core.Store(self.db)
+        store.mark_ignored('f', 'i', reason='test', title='Sample Title', feed_name='AUD', now=123)
+        rec = store.recent_ignored(5)
+        self.assertEqual(rec[0]['title'], 'Sample Title')
+        self.assertEqual(rec[0]['feed'], 'AUD')
+
+
+if __name__ == '__main__':
+    unittest.main()

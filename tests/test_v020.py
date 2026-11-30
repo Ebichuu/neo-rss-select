@@ -294,7 +294,7 @@ class ScoringAndUpgradeTests(unittest.TestCase):
         self.assertEqual(rep[0]['state'], 'submitted')
         db2 = sqlite3.connect(self.db)
         try:
-            self.assertEqual(db2.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db2.execute("PRAGMA user_version").fetchone()[0], 3)
         finally:
             db2.close()
 

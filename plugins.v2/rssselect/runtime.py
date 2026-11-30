@@ -234,15 +234,21 @@ class Runtime:
                         ename = type(e).__name__
                         is_held = ename in ('Held', 'HeldPermanent', 'HeldTemporary')
                         reason = str(e) if is_held else '识别/规则核验失败：' + ename
+                        safe_item_title = _safe_text(item.get('title', ''))
+                        safe_feed_name = _safe_text(feed.get('name', ''))
                         if ename == 'HeldPermanent':
-                            self.store.mark_ignored(feed['id'], str(item['id']), until=None, reason=reason)
+                            self.store.mark_ignored(
+                                feed['id'], str(item['id']), until=None, reason=reason,
+                                title=safe_item_title, feed_name=safe_feed_name, now=now,
+                            )
                         elif ename == 'HeldTemporary':
                             self.store.mark_ignored(
-                                feed['id'], str(item['id']), until=now + _TEMP_HOLD_BACKOFF_SEC, reason=reason
+                                feed['id'], str(item['id']), until=now + _TEMP_HOLD_BACKOFF_SEC, reason=reason,
+                                title=safe_item_title, feed_name=safe_feed_name, now=now,
                             )
                         issues.append({
-                            'title': _safe_text(item.get('title', '')),
-                            'feed': _safe_text(feed.get('name', '')),
+                            'title': safe_item_title,
+                            'feed': safe_feed_name,
                             'reason': _safe_text(reason),
                         })
                 polls.append(FeedPoll(feed['id'], candidates))
@@ -275,13 +281,32 @@ class Runtime:
                 display['observed'] = observed[:100]
             else:
                 display['observed'] = []
+                live_feeds = {f['id']: f for f in self.config.get('feeds', []) if f.get('enabled')}
                 for claim in self.store.claim_ready(now=now, active_feeds=active):
-                    payload = claim.candidate.payload
+                    payload = dict(claim.candidate.payload)
+                    # Refresh live feed config (rules/policy/tags/name) so edits apply to pending items.
+                    old_feed = dict(payload.get('feed') or {})
+                    fid = old_feed.get('id')
+                    if fid and fid in live_feeds:
+                        cur = live_feeds[fid]
+                        old_feed.update({k: cur.get(k) for k in ('name', 'policy', 'rules', 'tags') if k in cur})
+                        payload['feed'] = old_feed
+                    losers = [
+                        {
+                            'resource_name': _safe_text((c.payload.get('item') or {}).get('title', '')),
+                            'size_text': _format_size(c.size),
+                            'source': _safe_text(c.source),
+                            'site': _safe_text(c.payload.get('site', '')),
+                        }
+                        for c in (claim.losers or ())[:8]
+                    ]
                     record = self._record_from_payload(
                         payload,
                         is_upgrade=claim.is_upgrade,
                         competing=claim.competing_count,
                     )
+                    if losers:
+                        record['losers'] = losers
                     display['records'][claim.work_key] = record
                     try:
                         existing = self.backend.exists(payload)
@@ -406,11 +431,20 @@ class Runtime:
             })
         else:
             totals['downloads'] = len(downloads)
+        skipped = [
+            {
+                'title': _safe_text(row.get('title', '')),
+                'feed': _safe_text(row.get('feed', '')),
+                'reason': ('[临时退避] ' if row.get('temporary') else '[永久跳过] ') + _safe_text(row.get('reason', '')),
+            }
+            for row in self.store.recent_ignored(limit=50)
+        ]
         return {
             'totals': totals,
             'downloads': downloads[:100],
             'observed': observed[:50],
             'waiting': waiting[:50],
             'issues': issues[:100],
+            'skipped': skipped[:50],
             'history': history[:100],
         }

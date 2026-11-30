@@ -57,12 +57,12 @@ _SOURCE_MAP = {
 _NON_GROUP_TOKENS = frozenset({
     'CR', 'LINETV', 'BAHA', 'VIU', 'FRIDAY', 'AMZN', 'NF', 'DSNP', 'MAX', 'HMAX', 'ATV',
     'YK', 'TX', 'IQIYI', 'BILIBILI', 'MGTV', 'WEB-DL', 'WEBRIP', 'WEB', 'REMUX', 'BLURAY',
-    'HDR', 'DV', 'HQ', 'EDR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
+    'HDR', 'DV', 'HQ', 'EDR', 'HFR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
     '60FPS', '50FPS', '10BIT', '8BIT',
 })
 
 _PRIMARY_SPECS = frozenset({'REMUX', 'BluRay', '4320p', '2160p'})
-_HIGHLIGHT_SPECS = frozenset({'DV', 'HDR10+', 'HDR10', 'HDR', 'HLG', 'HQ', 'EDR', '60FPS', '50FPS'})
+_HIGHLIGHT_SPECS = frozenset({'DV', 'HDR10+', 'HDR10', 'HDR', 'HLG', 'HQ', 'EDR', 'HFR', '60FPS', '50FPS'})
 _AUDIO_SPECS = frozenset({'Atmos', 'FLAC'})
 
 
@@ -127,12 +127,23 @@ def _surface(children, classes='mb-4'):
     }, content=children)
 
 
-def _heading(title, icon, color=None):
-    icon_props = {'icon': icon, 'size': 18}
+def _page_icon(name, *, size=18, color=None):
+    props = {'size': size}
     if color:
-        icon_props['color'] = color
+        props['color'] = color
+    return _node('VIcon', text=name, props=props)
+
+
+def _heading(title, icon, color=None, *, page_mode=False):
+    if page_mode:
+        icon_node = _page_icon(icon, size=18, color=color)
+    else:
+        icon_props = {'icon': icon, 'size': 18}
+        if color:
+            icon_props['color'] = color
+        icon_node = _node('VIcon', props=icon_props)
     return _node('div', props={'class': 'mp-settings-section-title d-flex align-center ga-2'}, content=[
-        _node('VIcon', props=icon_props),
+        icon_node,
         _node('span', text=title, props={'style': dict(WRAP)}),
     ])
 
@@ -237,7 +248,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.2.4', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.0', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -380,7 +391,7 @@ def make_form(config, sites, rule_groups):
         defaults.setdefault(key, '')
 
     nodes.append(_node('div', props={'class': 'd-flex align-center justify-space-between mb-2 mt-4'}, content=[
-        _heading('高级策略与下载', 'mdi-sliders-h', color='primary'),
+        _heading('高级策略与下载', 'mdi-tune-vertical', color='primary'),
         _text('按需展开微调', 'text-caption text-medium-emphasis'),
     ]))
     nodes.append(_node('VExpansionPanels', props={'class': 'mt-1', 'variant': 'accordion', 'elevation': 0}, content=[
@@ -446,6 +457,8 @@ def _resource_parts(name):
         specs.append('HQ')
     if re.search(r'(?i)\bEDR\b', name):
         specs.append('EDR')
+    if re.search(r'(?i)\bHFR\b', name):
+        specs.append('HFR')
     fps = re.search(r'(?i)\b(60fps|50fps)\b', name)
     if fps:
         specs.append(fps.group(1).upper())
@@ -477,7 +490,7 @@ def _resource_parts(name):
     if (
         group.upper() in _NON_GROUP_TOKENS
         or re.fullmatch(
-            r'(?i)(?:HDR10\+?|DOVI|EDR|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
+            r'(?i)(?:HDR10\+?|DOVI|EDR|HFR|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
             r'OPUS[\d .]*|(?:4320|2160|1080|720|480)[pi]|[xh][ .]?26[45]|(?:60|50)FPS|10BIT|2AUDIO(?:S)?)',
             group,
         )
@@ -544,7 +557,7 @@ def _download_card(row, sites):
               content=title_children),
         _node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mb-3'}, content=chips),
         *([_node('div', props={'class': 'd-flex align-center ga-1 text-body-2 text-medium-emphasis mb-2'}, content=[
-            _node('VIcon', props={'icon': 'mdi-play-circle-outline', 'size': 15}),
+            _page_icon('mdi-play-circle-outline', size=15),
             _text('来源 · ' + source, 'text-body-2 text-medium-emphasis', tag='span'),
         ])] if source else []),
         _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-2'}, content=[
@@ -565,7 +578,7 @@ def _download_card(row, sites):
                   style={'cursor': 'pointer'}),
             *[
                 _text(
-                    ' · '.join(str(x) for x in [l.get('size_text'), l.get('resource_name')] if x),
+                    ' · '.join(str(x) for x in [l.get('site'), l.get('size_text'), l.get('resource_name')] if x),
                     'mt-1 text-medium-emphasis',
                     style=MONO,
                 )
@@ -598,7 +611,7 @@ def _waiting_card(row):
     if chips:
         children.append(_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mb-2'}, content=chips))
     children.append(_node('div', props={'class': 'd-flex align-center ga-1 mt-1'}, content=[
-        _node('VIcon', props={'icon': 'mdi-timer-sand', 'size': 15, 'color': 'info'}),
+        _page_icon('mdi-timer-sand', size=15, color='info'),
         _text(row.get('remaining') or '等待下轮检查', 'text-body-2 font-weight-medium', tag='span'),
     ]))
     sub_info = ' · '.join(str(x) for x in [
@@ -633,7 +646,7 @@ def make_page(snapshot, config, sites):
     cfg = config or {}
     is_enabled = bool(cfg.get('enabled'))
     header_items = [
-        _heading('运行状态', 'mdi-rss', color='primary'),
+        _heading('运行状态', 'mdi-rss', color='primary', page_mode=True),
         _node('VChip', text='已启用' if is_enabled else '已停用', props={
             'size': 'small',
             'variant': 'tonal',
@@ -657,7 +670,7 @@ def make_page(snapshot, config, sites):
             stats.append(_node('VCol', props={'cols': 6, 'md': 3, 'class': 'py-1'}, content=[
                 _surface([_node('VCardText', props={'class': 'pa-3'}, content=[
                     _node('div', props={'class': 'd-flex align-center ga-2 mb-2 text-medium-emphasis'}, content=[
-                        _node('VIcon', props={'icon': icon, 'size': 18, 'color': color}),
+                        _page_icon(icon, size=18, color=color),
                         _text(label, 'text-caption'),
                     ]),
                     _text(totals[key], 'font-weight-bold', style={'fontSize': '22px', 'lineHeight': '1.2'}),
@@ -670,7 +683,7 @@ def make_page(snapshot, config, sites):
     if observed:
         nodes.extend([
             _node('div', props={'class': 'mt-4 mb-1'}, content=[
-                _heading('观察命中', 'mdi-eye-outline', color='warning'),
+                _heading('观察命中', 'mdi-eye-outline', color='warning', page_mode=True),
             ]),
             _text('仅观察模式：以下为窗口期胜出版本与同池淘汰对比，未提交下载器。',
                   'text-caption text-medium-emphasis mb-3'),
@@ -679,7 +692,7 @@ def make_page(snapshot, config, sites):
 
     nodes.extend([
         _node('div', props={'class': 'mt-4 mb-1'}, content=[
-            _heading('最近提交', 'mdi-tray-arrow-down', color='success'),
+            _heading('最近提交', 'mdi-tray-arrow-down', color='success', page_mode=True),
         ]),
         _text('仅表示已提交下载，不代表下载完成、入库或可播放。',
               'text-caption text-medium-emphasis mb-3'),
@@ -690,7 +703,7 @@ def make_page(snapshot, config, sites):
         nodes.append(_surface([_node('VCardText', props={
             'class': 'd-flex align-center justify-center ga-2 py-6 text-medium-emphasis',
         }, content=[
-            _node('VIcon', props={'icon': 'mdi-inbox-outline', 'size': 22}),
+            _page_icon('mdi-inbox-outline', size=22),
             _text('暂无提交记录', 'text-body-2'),
         ])]))
     if len(downloads) > 8:
@@ -705,13 +718,14 @@ def make_page(snapshot, config, sites):
     waiting = snapshot.get('waiting') or []
     if waiting:
         nodes.append(_node('div', props={'class': 'mt-5 mb-2'}, content=[
-            _heading('等待择优', 'mdi-clock-outline', color='info'),
+            _heading('等待择优', 'mdi-clock-outline', color='info', page_mode=True),
         ]))
         nodes.extend(_waiting_card(row) for row in waiting)
 
     diagnostic_panels = []
     for key, heading in [
         ('issues', '暂缓 / 需留意'),
+        ('skipped', '近期跳过 / 过滤记录'),
         ('history', '已处理历史'),
     ]:
         records = snapshot.get(key) or []

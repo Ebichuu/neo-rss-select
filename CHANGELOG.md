@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — Production audit hardening & full traceability
+
+- **Live download `losers`明细**: Production download cards now persist and display competing candidates beaten in the same pool (`同池淘汰候选`), matching Dry-Run visibility.
+- **Redacted `ignored` audit trail (Schema v3)**: Smoothly migrates `v1/v2 → v3`, recording redacted titles & feed names for permanently skipped / temporarily backed-off items and surfacing them in a collapsible「近期跳过 / 过滤记录」panel.
+- **Season & upgrade state-machine guards**:
+  - Cross-scope `unknown` freeze: any `unknown` submission freezes other pending scopes in the same `(tmdb_id, season)` until operator resolution.
+  - Strict anti-downgrade: upgraded season/range works refuse to re-submit lower-tier candidates even if the higher-tier feed is disabled mid-window.
+  - Live feed config refresh: pending items resolve current feed tags/rules/policy at submission time rather than stale ingest snapshots.
+- **Year-conflict misidentification guard**: Holds releases whose explicit year disagrees by ≥2 years with both TMDB show year and target episode `air_date` year (preventing e.g. 2026 show matching an unrelated 2023 show while preserving long-running series).
+- **`HFR` & `Viu` low-bitrate grace**: Recognizes HHWEB `HFR` high-frame-rate tag in features & UI chips; adds +40m grace window for low-bitrate `Viu` 1080p series candidates so higher-bitrate `friDay` / `2160p` releases arriving slightly later can win.
+- **UI icon fixes**: Replaced invalid `mdi-sliders-h` with `mdi-tune-vertical` and updated `make_page` `VIcon` nodes to use default-slot text for MoviePilot Neo `PageRender` compatibility.
+
 ## 0.2.4 — Site favicons, HHWEB pack-vs-episode guard & Dry-Run dedupe
 
 - **Native Neo site favicons**: Automatically reads cached site favicons (`SiteIcon` Base64, zero outbound requests) and renders crisp site avatars next to each collapsed RSS source row and download card, falling back cleanly to `mdi-rss` when unavailable.

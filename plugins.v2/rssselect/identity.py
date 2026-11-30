@@ -61,3 +61,48 @@ def valid_scope(episodes, scope):
                 return True
         return False
     return False
+
+
+def _parse_year(val):
+    if val is None:
+        return None
+    text = str(val).strip()
+    if len(text) >= 4 and text[:4].isdigit():
+        y = int(text[:4])
+        if 1900 <= y <= 2100:
+            return y
+    return None
+
+
+def year_conflict(meta_year, media_year, episodes, scope):
+    """Detect obvious TMDB misidentification where release year clashes with both show & episode air years.
+
+    Returns False for long-running shows whose release year matches either show premiere OR target episode air year.
+    """
+    my = _parse_year(meta_year)
+    sy = _parse_year(media_year)
+    if my is None or sy is None:
+        return False
+    if abs(my - sy) < 2:
+        return False
+    if not episodes or not scope:
+        return True
+    scope_type, season, ep_start, ep_end = scope
+    air_years = []
+    for row in episodes:
+        sn = row.get('season_number') if isinstance(row, dict) else getattr(row, 'season_number', None)
+        en = row.get('episode_number') if isinstance(row, dict) else getattr(row, 'episode_number', None)
+        ad = row.get('air_date') if isinstance(row, dict) else getattr(row, 'air_date', None)
+        if sn != season:
+            continue
+        if scope_type == 'episode' and en != ep_start:
+            continue
+        if scope_type == 'range' and (en is None or not (ep_start <= en <= ep_end)):
+            continue
+        ay = _parse_year(ad)
+        if ay is not None:
+            air_years.append(ay)
+    if not air_years:
+        # No episode air_date metadata available to confirm a 2+ year mismatch -> treat as conflict.
+        return True
+    return all(abs(my - ay) >= 2 for ay in air_years)

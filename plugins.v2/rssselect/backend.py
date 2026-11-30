@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from .config import PATH_KEYS, validate_url
 from .features import extract_features, is_variety_extra
 from .feedparse import _host_allowed, parse_rss
-from .identity import parse_scope, valid_scope
+from .identity import parse_scope, valid_scope, year_conflict
 
 
 class Held(ValueError):
@@ -130,6 +130,10 @@ class NeoBackend:
             self.episode_cache[cache_key] = TmdbChain().tmdb_episodes(tmdbid=media.tmdb_id, season=season)
         if not valid_scope(self.episode_cache[cache_key], scope):
             raise HeldTemporary('TMDB无此季集或元数据未更新，稍后重试')
+        if year_conflict(getattr(meta, 'year', None), getattr(media, 'year', None), self.episode_cache[cache_key], scope):
+            raise HeldTemporary(
+                f'识别年份冲突（发行 {getattr(meta, "year", "")} vs TMDB {getattr(media, "year", "")}），暂缓待核对'
+            )
 
         policy = feed['policy']
         if (

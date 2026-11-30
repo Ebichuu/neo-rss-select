@@ -11,7 +11,7 @@ import sqlite3
 from typing import Any
 import uuid
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 KINDS = frozenset({"anime", "donghua", "cn_drama", "live_action"})
 SCOPE_TYPES = frozenset({"episode", "range", "season"})
 BASE_SOURCES = frozenset({"CR", "LINETV", "Baha"})
@@ -30,6 +30,7 @@ LOW_SERIES_PLATFORMS = frozenset({"VIU"})
 MAX_ATTEMPTS = 3  # initial submission plus at most two definite-failure retries
 RETRY_SECONDS = 1800
 EARLY_CONFIRM_SECONDS = 300
+VIU_EXTRA_WAIT_SECONDS = 2400  # extra 40m grace for low-bitrate Viu 1080p series releases
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class Claim:
     candidate: Candidate = field(repr=False)
     is_upgrade: bool = False
     competing_count: int = 1
+    losers: tuple[Candidate, ...] = field(default=(), repr=False)
 
 
 def _digest(value):
@@ -200,7 +202,7 @@ class Store:
             pass
         with self._transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, SCHEMA_VERSION):
+            if version not in (0, 1, 2, SCHEMA_VERSION):
                 raise ValueError("unsupported RSS selection schema")
             tables = {
                 row[0]
@@ -214,7 +216,7 @@ class Store:
                 raise ValueError("foreign RSS selection schema")
             if version == 1 and tables != expected_v1:
                 raise ValueError("foreign RSS selection schema")
-            if version == SCHEMA_VERSION and tables != expected_v2:
+            if version in (2, SCHEMA_VERSION) and tables != expected_v2:
                 raise ValueError("foreign RSS selection schema")
             if version == 0:
                 schema = """
@@ -236,25 +238,40 @@ class Store:
                     CREATE TABLE IF NOT EXISTS ignored (
                         feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL,
                         until REAL, reason TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL DEFAULT '',
+                        feed_name TEXT NOT NULL DEFAULT '',
+                        updated_at REAL NOT NULL DEFAULT 0,
                         PRIMARY KEY(feed_hash, item_hash));
-                    PRAGMA user_version=2;
+                    PRAGMA user_version=3;
                 """
                 for statement in schema.split(";"):
                     if statement.strip():
                         db.execute(statement)
-            elif version == 1:
-                cols = {row[1] for row in db.execute("PRAGMA table_info(works)")}
-                if "scope_type" not in cols:
-                    db.execute("ALTER TABLE works ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'episode'")
-                if "best_tier" not in cols:
-                    db.execute("ALTER TABLE works ADD COLUMN best_tier INTEGER NOT NULL DEFAULT 0")
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS ignored ("
-                    "feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, "
-                    "until REAL, reason TEXT NOT NULL DEFAULT '', "
-                    "PRIMARY KEY(feed_hash, item_hash))"
-                )
-                db.execute("PRAGMA user_version=2")
+            else:
+                if version == 1:
+                    cols = {row[1] for row in db.execute("PRAGMA table_info(works)")}
+                    if "scope_type" not in cols:
+                        db.execute("ALTER TABLE works ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'episode'")
+                    if "best_tier" not in cols:
+                        db.execute("ALTER TABLE works ADD COLUMN best_tier INTEGER NOT NULL DEFAULT 0")
+                    db.execute(
+                        "CREATE TABLE IF NOT EXISTS ignored ("
+                        "feed_hash TEXT NOT NULL, item_hash TEXT NOT NULL, "
+                        "until REAL, reason TEXT NOT NULL DEFAULT '', "
+                        "title TEXT NOT NULL DEFAULT '', "
+                        "feed_name TEXT NOT NULL DEFAULT '', "
+                        "updated_at REAL NOT NULL DEFAULT 0, "
+                        "PRIMARY KEY(feed_hash, item_hash))"
+                    )
+                if version in (1, 2):
+                    icols = {row[1] for row in db.execute("PRAGMA table_info(ignored)")}
+                    if "title" not in icols:
+                        db.execute("ALTER TABLE ignored ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                    if "feed_name" not in icols:
+                        db.execute("ALTER TABLE ignored ADD COLUMN feed_name TEXT NOT NULL DEFAULT ''")
+                    if "updated_at" not in icols:
+                        db.execute("ALTER TABLE ignored ADD COLUMN updated_at REAL NOT NULL DEFAULT 0")
+                    db.execute("PRAGMA user_version=3")
 
     @contextmanager
     def _transaction(self):
@@ -285,13 +302,42 @@ class Store:
                     known.add(row["item_hash"])
         return {iid for iid in item_ids if _digest(iid) not in known}
 
-    def mark_ignored(self, feed_id, item_id, *, until=None, reason=""):
+    def mark_ignored(self, feed_id, item_id, *, until=None, reason="", title="", feed_name="", now=None):
         """Record deterministic reject (until=None) or temporary hold backoff (until=epoch)."""
+        ts = float(now) if now is not None else 0.0
         with self._transaction() as db:
             db.execute(
-                "INSERT OR REPLACE INTO ignored(feed_hash, item_hash, until, reason) VALUES(?,?,?,?)",
-                (_digest(feed_id), _digest(item_id), until, str(reason or "")[:120]),
+                "INSERT OR REPLACE INTO ignored(feed_hash, item_hash, until, reason, title, feed_name, updated_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    _digest(feed_id),
+                    _digest(item_id),
+                    until,
+                    str(reason or "")[:120],
+                    str(title or "")[:160],
+                    str(feed_name or "")[:60],
+                    ts,
+                ),
             )
+
+    def recent_ignored(self, limit=50):
+        """Return safe redacted audit trail of recent skipped/backed-off items (no URLs/hashes)."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT title, feed_name, reason, until, updated_at FROM ignored "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [
+                {
+                    "title": row["title"] or "未记录标题",
+                    "feed": row["feed_name"] or "",
+                    "reason": row["reason"] or "已跳过",
+                    "temporary": row["until"] is not None,
+                    "updated_at": row["updated_at"],
+                }
+                for row in rows
+            ]
 
     def _source_rank(self, candidate: Candidate) -> int:
         return self.source_order.get(candidate.source, len(self.source_order))
@@ -386,6 +432,9 @@ class Store:
         # live_action / series
         if mrank >= 40 or (chosen.resolution >= 2160 and chosen.hdr_tier >= 4):
             return 0
+        plat = (chosen.platform or chosen.source or "").upper()
+        if wait > 0 and plat in LOW_SERIES_PLATFORMS and chosen.resolution < 2160 and mrank <= 20:
+            return min(86400, wait + VIU_EXTRA_WAIT_SECONDS)
         return wait
 
     def _choose(self, kind: str, candidates: list[Candidate]):
@@ -435,8 +484,21 @@ class Store:
                     )
                 db.execute("INSERT OR IGNORE INTO feeds VALUES(?)", (feed,))
 
+    @staticmethod
+    def _season_prefix(work_key: str) -> str | None:
+        parts = str(work_key or "").split(":")
+        if len(parts) >= 3 and parts[0] == "tv":
+            return f"tv:{parts[1]}:{parts[2]}:"
+        return None
+
     def _ready_entries(self, db, *, now, active_feeds=None):
         allowed = None if active_feeds is None else {_digest(f) for f in active_feeds}
+        # Cross-scope safety: if any episode/pack in a (tmdb_id, season) is in 'unknown'
+        # state, freeze other pending submissions in that same season until resolved.
+        unknown_rows = db.execute("SELECT work_key FROM works WHERE state='unknown'").fetchall()
+        blocked_seasons = {
+            prefix for row in unknown_rows if (prefix := self._season_prefix(row["work_key"])) is not None
+        }
         works = db.execute(
             "SELECT * FROM works WHERE state='waiting' OR "
             "(state='failed' AND attempts<? AND retry_after<=?) ORDER BY work_key",
@@ -444,12 +506,18 @@ class Store:
         ).fetchall()
         ready = []
         for work in works:
+            if self._season_prefix(work["work_key"]) in blocked_seasons:
+                continue
             rows = db.execute("SELECT feed_hash,data FROM candidates WHERE work_key=?", (work["work_key"],))
             candidates = [
                 _load_candidate(row["data"])
                 for row in rows
                 if allowed is None or row["feed_hash"] in allowed
             ]
+            best_tier = int(work["best_tier"] or 0)
+            if best_tier > 0:
+                # Never downgrade-resubmit if an upgraded feed was disabled during the wait window.
+                candidates = [c for c in candidates if _medium_rank(c) > best_tier]
             if not candidates:
                 continue
             chosen, delay = self._choose(work["kind"], candidates)
@@ -470,7 +538,16 @@ class Store:
                     "UPDATE works SET state='unknown', attempts=attempts+1, token=?, chosen=? WHERE work_key=?",
                     (token, json.dumps(asdict(chosen)), work["work_key"]),
                 )
-                claims.append(Claim(work["work_key"], token, chosen, is_upgrade=is_upgrade, competing_count=len(ranked)))
+                claims.append(
+                    Claim(
+                        work["work_key"],
+                        token,
+                        chosen,
+                        is_upgrade=is_upgrade,
+                        competing_count=len(ranked),
+                        losers=tuple(ranked[1:]),
+                    )
+                )
         return claims
 
     def preview_ready(self, *, now, active_feeds=None):
