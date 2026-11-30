@@ -22,9 +22,11 @@ SURFACE = {
 MONO = {
     'fontFamily': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
     'fontSize': '12px',
-    'lineHeight': '1.5',
+    'lineHeight': '1.55',
+    'opacity': '0.88',
     **WRAP,
 }
+SUBTLE_READABLE = {'opacity': '0.84', **WRAP}
 DETAILS_STYLE = {
     'borderTop': '1px solid var(--mp-border-card)',
     'paddingTop': '10px',
@@ -66,7 +68,7 @@ _HIGHLIGHT_SPECS = frozenset({'DV', 'HDR10+', 'HDR10', 'HDR', 'HLG', 'HQ', 'EDR'
 _AUDIO_SPECS = frozenset({'Atmos', 'FLAC'})
 
 
-def _node(component, *, text=None, props=None, content=None):
+def _node(component, *, text=None, props=None, content=None, events=None):
     node = {'component': component}
     if text is not None:
         node['text'] = str(text)
@@ -74,6 +76,8 @@ def _node(component, *, text=None, props=None, content=None):
         node['props'] = props
     if content is not None:
         node['content'] = content
+    if events is not None:
+        node['events'] = events
     return node
 
 
@@ -222,9 +226,13 @@ def _site_icon_node(icon_src, *, size=20, fallback_icon='mdi-rss', fallback_colo
         return _node('VAvatar', props={
             'size': size,
             'rounded': 'sm',
-            'style': {'flexShrink': 0},
+            'style': {
+                'flexShrink': 0,
+                'background': 'rgba(255, 255, 255, 0.92)',
+                'padding': '2px',
+            },
         }, content=[
-            _node('VImg', props={'src': icon_src, 'cover': True}),
+            _node('VImg', props={'src': icon_src, 'cover': False}),
         ])
     icon_props = {'icon': fallback_icon, 'size': min(18, size)}
     if fallback_color:
@@ -248,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.0', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.1', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -262,12 +270,12 @@ def make_form(config, sites, rule_groups):
                     'density': 'compact',
                     'rounded': 'lg',
                     'class': 'mt-3 text-caption',
-                }, text='新增或修改 RSS 地址后，首轮读取仅建立存量基线，不会补下历史旧种。'),
+                }, text='新增或修改 RSS 地址后，首轮仅建存量基线不补历史；择优仅比较等待窗口内新入池候选，不回查历史旧种。'),
             ]),
         ]),
         _node('div', props={'class': 'd-flex align-center justify-space-between mb-2 mt-4'}, content=[
             _heading('RSS 来源', 'mdi-rss', color='primary'),
-            _text('默认折叠以保护密钥，点击展开编辑', 'text-caption text-medium-emphasis'),
+            _text('外层直接切换启停，展开编辑地址与规则', 'text-caption text-medium-emphasis'),
         ]),
     ]
     if at_capacity:
@@ -276,7 +284,7 @@ def make_form(config, sites, rule_groups):
 
     policy_labels = {p['value']: p['title'].split(' · ')[0] for p in POLICIES}
     site_items = [{'title': s['title'], 'value': s['value']} for s in (sites or [])]
-    feed_panels = []
+    add_panels = []
     for i in range(count):
         prefix = f'feed_{i}_'
         for key, value in {
@@ -292,8 +300,7 @@ def make_form(config, sites, rule_groups):
         site_name = str(site_row['title']) if site_row else ''
         site_icon = str(site_row.get('icon') or '') if site_row else ''
         title = '添加 RSS' if empty else (defaults[prefix + 'name'] or site_name or f'RSS {i + 1}')
-        fields = [_row([
-            _field(prefix + 'enabled', '启用此来源', component='VSwitch'),
+        common_fields = [
             _field(prefix + 'name', '显示名称', '可选；用于卡片与日志识别。',
                    **{'prepend-inner-icon': 'mdi-label-outline'}),
             _field(prefix + 'url', 'RSS 地址', '含私密密钥，请勿截图或分享；支持带 [副标题] 的链接。',
@@ -311,47 +318,60 @@ def make_form(config, sites, rule_groups):
                    component='VSelect', items=deepcopy(rule_groups or []),
                    multiple=True, chips=True, closableChips=True,
                    **{'prepend-inner-icon': 'mdi-filter-variant'}),
-        ])]
+        ]
         if empty:
-            panel_title = [
-                _node('div', props={'class': 'd-flex align-center ga-2'}, content=[
-                    _node('VIcon', props={'icon': 'mdi-plus-circle-outline', 'size': 18, 'color': 'primary'}),
-                    _text(title, 'text-body-2 font-weight-medium'),
-                    _text('点击展开新增一条订阅源', 'text-caption text-medium-emphasis'),
+            add_fields = [_row([_field(prefix + 'enabled', '启用此来源', component='VSwitch'), *common_fields])]
+            add_panels.append(_node('VExpansionPanel', props={
+                'elevation': 0, 'rounded': 'lg', 'style': dict(SURFACE),
+            }, content=[
+                _node('VExpansionPanelTitle', content=[
+                    _node('div', props={'class': 'd-flex align-center ga-2'}, content=[
+                        _node('VIcon', props={'icon': 'mdi-plus-circle-outline', 'size': 18, 'color': 'primary'}),
+                        _text(title, 'text-body-2 font-weight-medium'),
+                        _text('点击展开新增一条订阅源', 'text-caption text-medium-emphasis'),
+                    ]),
                 ]),
-            ]
+                _node('VExpansionPanelText', content=add_fields),
+            ]))
         else:
             p_badge = policy_labels.get(defaults[prefix + 'policy'], '自动分类')
             f_tags = str(defaults[prefix + 'tags'] or '').strip()
             is_on = bool(defaults[prefix + 'enabled'])
-            panel_title = [
-                _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 w-100 pr-2'}, content=[
-                    _site_icon_node(site_icon, size=20, fallback_icon='mdi-rss',
-                                    fallback_color='primary' if is_on else None),
-                    _text(title, 'text-body-2 font-weight-semibold'),
-                    _node('div', props={'class': 'd-flex align-center flex-wrap ga-1 ms-auto'}, content=[
+            nodes.append(_surface([
+                _node('div', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2 px-4 py-3'}, content=[
+                    _node('div', props={'class': 'd-flex align-center flex-wrap ga-2'}, content=[
+                        _site_icon_node(site_icon, size=22, fallback_icon='mdi-rss',
+                                        fallback_color='primary' if is_on else None),
+                        _text(title, 'text-body-2 font-weight-semibold'),
                         _node('VChip', text=p_badge, props={'size': 'x-small', 'variant': 'tonal'}),
                         *([_node('VChip', text=f_tags, props={
                             'size': 'x-small', 'variant': 'tonal', 'color': 'info',
                         })] if f_tags else []),
-                        _node('VChip', text='已启用' if is_on else '已停用', props={
-                            'size': 'x-small',
-                            'variant': 'tonal',
-                            **({'color': 'success'} if is_on else {}),
-                        }),
+                    ]),
+                    _node('VSwitch', props={
+                        'model': prefix + 'enabled',
+                        'color': 'primary',
+                        'inset': True,
+                        'density': 'compact',
+                        'hide-details': True,
+                        'style': {'flexShrink': 0},
+                    }),
+                ]),
+                _node('VExpansionPanels', props={'variant': 'accordion', 'elevation': 0}, content=[
+                    _node('VExpansionPanel', props={
+                        'elevation': 0, 'style': dict(SURFACE),
+                    }, content=[
+                        _node('VExpansionPanelTitle', props={'class': 'py-2 text-caption text-medium-emphasis'}, content=[
+                            _text('展开编辑地址、站点与规则', 'text-caption text-medium-emphasis'),
+                        ]),
+                        _node('VExpansionPanelText', content=[_row(common_fields)]),
                     ]),
                 ]),
-            ]
-        feed_panels.append(_node('VExpansionPanel', props={
-            'elevation': 0, 'rounded': 'lg', 'style': dict(SURFACE),
-        }, content=[
-            _node('VExpansionPanelTitle', content=panel_title),
-            _node('VExpansionPanelText', content=fields),
-        ]))
-    if feed_panels:
+            ], 'mb-3'))
+    if add_panels:
         nodes.append(_node('VExpansionPanels', props={
             'class': 'mb-4', 'variant': 'accordion', 'elevation': 0,
-        }, content=feed_panels))
+        }, content=add_panels))
 
     advanced_defaults = {
         'enabled': False,
@@ -402,7 +422,7 @@ def make_form(config, sites, rule_groups):
             _field('allow_range_pack', '接收多集包', '默认关闭，避免 HHWEB 等站点滚动累计多集包重复下载。', component='VSwitch'),
             _field('allow_bluray_upgrade', '蓝光洗版', '已收 WEB-DL 整季后，遇 REMUX / BluRay 自动洗版。', component='VSwitch'),
             _field('skip_variety_extras', '过滤综艺衍生', '默认开启，跳过超前营业、彩蛋、纯享、花絮等，防止占用正片。', component='VSwitch'),
-            _field('max_age_days', '新种时效', '仅处理近 N 天内发布的新种（0 表示不限）。', type='number', min=0, max=365,
+            _field('max_age_days', '新种时效', '仅过滤早于 N 天的旧种（不回查历史旧高档；0 表示不限）。', type='number', min=0, max=365,
                    **{'prepend-inner-icon': 'mdi-calendar-range'}),
             _field('wait_anime', '日番等待', '单位：分钟；首选源（如 CR）立即提交。', type='number', min=0, max=1440,
                    **{'prepend-inner-icon': 'mdi-timer-outline'}),
@@ -561,25 +581,25 @@ def _download_card(row, sites):
             _text('来源 · ' + source, 'text-body-2 text-medium-emphasis', tag='span'),
         ])] if source else []),
         _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-2'}, content=[
-            _text(status, 'text-caption text-medium-emphasis', tag='span'),
-            *([_site_icon_node(site_icon, size=15)] if site_icon else []),
+            _text(status, 'text-caption', tag='span', style=SUBTLE_READABLE),
+            *([_site_icon_node(site_icon, size=18)] if site_icon else []),
             *([_text(' · '.join(str(x) for x in meta_parts if x),
-                     'text-caption text-medium-emphasis', tag='span')] if any(meta_parts) else []),
+                     'text-caption', tag='span', style=SUBTLE_READABLE)] if any(meta_parts) else []),
         ]),
         _node('details', props={'class': 'mt-2', 'style': dict(DETAILS_STYLE)}, content=[
-            _text('完整资源名', 'text-caption text-medium-emphasis', 'summary', style={'cursor': 'pointer'}),
-            _text(name, 'mt-2 text-medium-emphasis', style=MONO),
+            _text('完整资源名', 'text-caption', 'summary', style={'cursor': 'pointer', **SUBTLE_READABLE}),
+            _text(name, 'mt-2', style=MONO),
         ]),
     ]
     losers = row.get('losers') or []
     if losers:
         card_children.append(_node('details', props={'class': 'mt-2', 'style': dict(DETAILS_STYLE)}, content=[
-            _text(f'同池淘汰候选 · {len(losers)} 条', 'text-caption text-medium-emphasis', 'summary',
-                  style={'cursor': 'pointer'}),
+            _text(f'同池淘汰候选 · {len(losers)} 条', 'text-caption', 'summary',
+                  style={'cursor': 'pointer', **SUBTLE_READABLE}),
             *[
                 _text(
                     ' · '.join(str(x) for x in [l.get('site'), l.get('size_text'), l.get('resource_name')] if x),
-                    'mt-1 text-medium-emphasis',
+                    'mt-1',
                     style=MONO,
                 )
                 for l in losers
@@ -639,6 +659,162 @@ def _waiting_card(row):
     return _surface(children, 'pa-4 mb-3')
 
 
+def _spec_stats(rows):
+    total = len(rows)
+    if total == 0:
+        return None
+    n_4k = n_dv = n_hdr = n_dvhdr = n_high = n_1080 = n_pack = n_pk = saved = 0
+    for row in rows:
+        name = str(row.get('resource_name') or row.get('version') or '')
+        specs, _ = _resource_parts(name)
+        sset = set(specs)
+        if '2160p' in sset or '4320p' in sset:
+            n_4k += 1
+        elif '1080p' in sset:
+            n_1080 += 1
+        has_dv = 'DV' in sset
+        has_hdr = bool(sset & {'HDR', 'HDR10', 'HDR10+', 'HLG'})
+        if has_dv:
+            n_dv += 1
+        if has_hdr:
+            n_hdr += 1
+        if has_dv or has_hdr:
+            n_dvhdr += 1
+        if sset & {'HQ', 'EDR', '60FPS', '50FPS', 'HFR'}:
+            n_high += 1
+        if row.get('scope_type') in ('season', 'range') or row.get('is_upgrade') or (sset & {'REMUX', 'BluRay'}):
+            n_pack += 1
+        comp = int(row.get('competing') or 1)
+        if comp > 1:
+            n_pk += 1
+            saved += comp - 1
+    pct = lambda n: round(n * 100.0 / total, 1)
+    return {
+        'total': total,
+        'n_4k': n_4k, 'p_4k': pct(n_4k),
+        'n_dv': n_dv, 'n_hdr': n_hdr, 'n_dvhdr': n_dvhdr, 'p_dvhdr': pct(n_dvhdr),
+        'n_high': n_high, 'p_high': pct(n_high),
+        'n_1080': n_1080, 'n_pack': n_pack,
+        'n_pk': n_pk, 'saved': saved,
+    }
+
+
+def _spec_stats_card(rows):
+    st = _spec_stats(rows)
+    if not st:
+        return None
+    metrics = [
+        ('2160p 命中率', f"{st['p_4k']:.1f}%", f"{st['n_4k']} / {st['total']} 条", st['p_4k'], 'primary'),
+        ('DV / HDR 命中', f"{st['p_dvhdr']:.1f}%", f"DV {st['n_dv']} · HDR {st['n_hdr']}", st['p_dvhdr'], 'warning'),
+        ('高码 / 高帧率', f"{st['p_high']:.1f}%", f"{st['n_high']} / {st['total']} 条", st['p_high'], 'info'),
+        ('多版择优拦截', f"省 {st['saved']} 版", f"{st['n_pk']} 次多版 PK", min(100.0, st['n_pk'] * 100.0 / st['total']), 'success'),
+    ]
+    cols = []
+    for title, value, detail, progress, color in metrics:
+        cols.append(_node('VCol', props={'cols': 6, 'md': 3, 'class': 'py-2'}, content=[
+            _text(title, 'text-caption', style=SUBTLE_READABLE),
+            _text(value, 'font-weight-bold mt-1', style={'fontSize': '18px', 'lineHeight': '1.2'}),
+            _node('VProgressLinear', props={
+                'model-value': progress,
+                'color': color,
+                'height': 6,
+                'rounded': True,
+                'class': 'my-2',
+            }),
+            _text(detail, 'text-caption', style=SUBTLE_READABLE),
+        ]))
+    return _surface([
+        _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
+            _heading('画质规格统计', 'mdi-chart-bar', color='primary', page_mode=True),
+            _text(f"基于已载入 {st['total']} 条提交", 'text-caption', style=SUBTLE_READABLE),
+        ]),
+        _node('VDivider'),
+        _node('VCardText', props={'class': 'px-4 py-2'}, content=[_row(cols, classes='my-0')]),
+    ], 'mb-4')
+
+
+def _matches_filter(row, spec_key, site_filter, sites):
+    name = str(row.get('resource_name') or row.get('version') or '')
+    specs, _ = _resource_parts(name)
+    sset = set(specs)
+    if site_filter:
+        row_site = row.get('site_name') or row.get('site') or next(
+            (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(row.get('site_id'))),
+            '',
+        )
+        if str(row_site) != site_filter:
+            return False
+    if spec_key == '2160p':
+        return '2160p' in sset or '4320p' in sset
+    if spec_key == 'dvhdr':
+        return bool(sset & {'DV', 'HDR', 'HDR10', 'HDR10+', 'HLG'})
+    if spec_key == 'high':
+        return bool(sset & {'HQ', 'EDR', '60FPS', '50FPS', 'HFR'})
+    if spec_key == 'pk':
+        return int(row.get('competing') or 1) > 1
+    if spec_key == '1080p':
+        return '1080p' in sset and '2160p' not in sset
+    if spec_key == 'pack':
+        return row.get('scope_type') in ('season', 'range') or bool(row.get('is_upgrade')) or bool(sset & {'REMUX', 'BluRay'})
+    return True
+
+
+def _filter_bar(downloads, active_filter, sites):
+    cur_spec = str((active_filter or {}).get('spec') or 'all')
+    cur_site = str((active_filter or {}).get('site') or '')
+    spec_options = [
+        ('all', '全部'),
+        ('2160p', '2160p'),
+        ('dvhdr', 'DV / HDR'),
+        ('high', '高码 / 60FPS'),
+        ('pk', '多版PK'),
+        ('1080p', '1080p'),
+    ]
+    if any(_matches_filter(r, 'pack', '', sites) for r in downloads):
+        spec_options.append(('pack', '整季 / 蓝光'))
+
+    chips = []
+    for key, label in spec_options:
+        active = cur_spec == key
+        chips.append(_node('VChip', text=label, props={
+            'size': 'small',
+            'variant': 'flat' if active else 'tonal',
+            **({'color': 'primary'} if active else {}),
+            'style': {'cursor': 'pointer'},
+        }, events={
+            'click': {
+                'api': 'plugin/RssSelect/filter',
+                'method': 'get',
+                'params': {'spec': key, 'site': cur_site or 'all'},
+            },
+        }))
+
+    site_names = []
+    for r in downloads:
+        sn = r.get('site_name') or r.get('site') or next(
+            (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(r.get('site_id'))),
+            '',
+        )
+        if sn and sn not in site_names:
+            site_names.append(str(sn))
+    if len(site_names) > 1:
+        for s_key, s_label in [('', '全部站点'), *[(s, s) for s in site_names]]:
+            active = cur_site == s_key
+            chips.append(_node('VChip', text=s_label, props={
+                'size': 'small',
+                'variant': 'flat' if active else 'outlined',
+                **({'color': 'info'} if active else {}),
+                'style': {'cursor': 'pointer'},
+            }, events={
+                'click': {
+                    'api': 'plugin/RssSelect/filter',
+                    'method': 'get',
+                    'params': {'spec': cur_spec, 'site': s_key or 'all'},
+                },
+            }))
+    return _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-3'}, content=chips)
+
+
 def make_page(snapshot, config, sites):
     """Build read-only cards from an allowlisted snapshot; no config URLs shown."""
     snapshot = snapshot or {}
@@ -679,26 +855,44 @@ def make_page(snapshot, config, sites):
     if stats:
         nodes.append(_row(stats, classes='mb-3'))
 
+    downloads = snapshot.get('downloads') or []
     observed = snapshot.get('observed') or []
+    stats_source = downloads if downloads else observed
+    spec_card = _spec_stats_card(stats_source)
+    if spec_card is not None:
+        nodes.append(spec_card)
+
     if observed:
         nodes.extend([
             _node('div', props={'class': 'mt-4 mb-1'}, content=[
                 _heading('观察命中', 'mdi-eye-outline', color='warning', page_mode=True),
             ]),
             _text('仅观察模式：以下为窗口期胜出版本与同池淘汰对比，未提交下载器。',
-                  'text-caption text-medium-emphasis mb-3'),
+                  'text-caption mb-3', style=SUBTLE_READABLE),
         ])
         nodes.extend(_download_card(r, sites) for r in observed[:8])
 
+    active_filter = snapshot.get('active_filter') or {}
+    cur_spec = str(active_filter.get('spec') or 'all')
+    cur_site = str(active_filter.get('site') or '')
+    filtered_downloads = (
+        [r for r in downloads if _matches_filter(r, cur_spec, cur_site, sites)]
+        if (cur_spec != 'all' or cur_site)
+        else downloads
+    )
+
     nodes.extend([
-        _node('div', props={'class': 'mt-4 mb-1'}, content=[
+        _node('div', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2 mt-4 mb-1'}, content=[
             _heading('最近提交', 'mdi-tray-arrow-down', color='success', page_mode=True),
+            *([_text(f'筛选命中 {len(filtered_downloads)} / {len(downloads)} 条',
+                     'text-caption', style=SUBTLE_READABLE)] if (cur_spec != 'all' or cur_site) and downloads else []),
         ]),
-        _text('仅表示已提交下载，不代表下载完成、入库或可播放。',
-              'text-caption text-medium-emphasis mb-3'),
+        _text('仅表示已提交下载（只比较等待窗口内新入池候选，不回查历史旧种，窗口外晚到不追洗单集）。',
+              'text-caption mb-3', style=SUBTLE_READABLE),
     ])
-    downloads = snapshot.get('downloads') or []
-    nodes.extend(_download_card(r, sites) for r in downloads[:8])
+    if downloads:
+        nodes.append(_filter_bar(downloads, active_filter, sites))
+    nodes.extend(_download_card(r, sites) for r in filtered_downloads[:8])
     if not downloads:
         nodes.append(_surface([_node('VCardText', props={
             'class': 'd-flex align-center justify-center ga-2 py-6 text-medium-emphasis',
@@ -706,13 +900,20 @@ def make_page(snapshot, config, sites):
             _page_icon('mdi-inbox-outline', size=22),
             _text('暂无提交记录', 'text-body-2'),
         ])]))
-    if len(downloads) > 8:
+    elif not filtered_downloads:
+        nodes.append(_surface([_node('VCardText', props={
+            'class': 'd-flex align-center justify-center ga-2 py-5 text-medium-emphasis',
+        }, content=[
+            _page_icon('mdi-filter-off-outline', size=20),
+            _text('当前筛选条件下暂无匹配记录，点击「全部」重置。', 'text-body-2'),
+        ])]))
+    if len(filtered_downloads) > 8:
         nodes.append(_node('VExpansionPanels', props={'class': 'mt-3', 'elevation': 0}, content=[
             _panel(
-                f'更早记录 · {start + 1}–{min(start + 8, len(downloads))}',
-                [_download_card(r, sites) for r in downloads[start:start + 8]],
+                f'更早记录 · {start + 1}–{min(start + 8, len(filtered_downloads))}',
+                [_download_card(r, sites) for r in filtered_downloads[start:start + 8]],
             )
-            for start in range(8, len(downloads), 8)
+            for start in range(8, len(filtered_downloads), 8)
         ]))
 
     waiting = snapshot.get('waiting') or []

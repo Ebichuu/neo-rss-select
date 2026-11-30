@@ -14,7 +14,7 @@ class RssSelect(_PluginBase):
     plugin_name = 'RSS优选订阅'
     plugin_desc = '多RSS按作品季集与整季终版择优，支持极致画质/P5、蓝光洗版、观察模式与Neo原生界面。'
     plugin_icon = 'https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png'
-    plugin_version = '0.3.0'
+    plugin_version = '0.3.1'
     plugin_author = 'Ebichuu'
     author_url = 'https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix = 'rssselect_'
@@ -44,7 +44,14 @@ class RssSelect(_PluginBase):
                 'methods': ['POST'],
                 'summary': '重置或忽略待核验作品状态',
                 'description': '将处于 unknown 或 failed 的作品重置为等待择优，或人工标记为已处理。',
-            }
+            },
+            {
+                'path': '/filter',
+                'endpoint': self.api_set_filter,
+                'methods': ['GET', 'POST'],
+                'summary': '切换最近提交筛选条件',
+                'description': '按规格、多版PK或站点筛选插件数据页的最近提交列表。',
+            },
         ]
 
     def api_reset_work(self, work_key: str = '', action: str = 'retry'):
@@ -53,6 +60,17 @@ class RssSelect(_PluginBase):
             return {'success': False, 'message': '参数无效'}
         ok = Runtime(self.get_data_path() / 'state', cfg, None).reset_work(work_key, action=action)
         return {'success': ok, 'work_key': work_key, 'action': action}
+
+    def api_set_filter(self, spec: str = '', site: str = ''):
+        allowed_specs = ('', 'all', '2160p', 'dvhdr', 'high', 'pk', '1080p', 'pack')
+        spec_val = spec if spec in allowed_specs else 'all'
+        if spec_val == '':
+            spec_val = 'all'
+        site_val = str(site or '').strip()[:40]
+        if site_val == 'all':
+            site_val = ''
+        self.save_data('ui_filter', {'spec': spec_val, 'site': site_val})
+        return {'success': True, 'spec': spec_val, 'site': site_val}
 
     def get_service(self):
         if not self._enabled:
@@ -129,6 +147,9 @@ class RssSelect(_PluginBase):
         last = self.get_data('last_error')
         if last:
             snapshot['issues'].insert(0, {'title': '本轮扫描未完成', 'reason': last})
+        ui_filter = self.get_data('ui_filter')
+        if isinstance(ui_filter, dict):
+            snapshot['active_filter'] = ui_filter
         return make_page(snapshot, cfg, sites)
 
     def scan(self):

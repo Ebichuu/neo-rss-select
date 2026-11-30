@@ -213,6 +213,56 @@ class V030HardeningTests(unittest.TestCase):
         self.assertEqual(rec[0]['title'], 'Sample Title')
         self.assertEqual(rec[0]['feed'], 'AUD')
 
+    def test_v031_upgrade_toggle_off_blocks_queued_upgrade_and_ui_stats_filter(self):
+        # 1. Closing allow_bluray_upgrade mid-wait blocks queued upgrade claim
+        store = self.core.Store(self.db, wait_pack=600, allow_bluray_upgrade=True)
+        store.ingest_batch([self.core.FeedPoll('f1', [])], now=0)
+        web = self.mk('w1', 'Show S01 2026 2160p DSNP WEB-DL DV H265-ADWeb', 40000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [web])], now=10)
+        c1 = store.claim_ready(now=1000)
+        store.record_outcome(c1[0], 'success', now=1001)
+        remux = self.mk('r1', 'Show S01 2026 1080p BluRay Remux AVC FLAC-AnimeF@ADE', 90000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [remux])], now=2000)
+        # User turns off allow_bluray_upgrade while remux is queued
+        store_off = self.core.Store(self.db, wait_pack=600, allow_bluray_upgrade=False)
+        self.assertEqual(store_off.claim_ready(now=99999), [])
+
+        # 2. UI spec stats & quick filter chips
+        downloads = [
+            {'title': '剧A', 'episode': 'S01E01', 'site': '观众', 'competing': 4,
+             'resource_name': 'ShowA S01E01 2026 2160p TX WEB-DL H265 HDR 60FPS-ADWeb'},
+            {'title': '剧B', 'episode': 'S01E02', 'site': '观众', 'competing': 6,
+             'resource_name': 'ShowB S01E02 2026 2160p YK HQ WEB-DL H265 DV-ADWeb'},
+            {'title': '剧C', 'episode': 'S01E03', 'site': '憨憨', 'competing': 1,
+             'resource_name': 'ShowC S01E03 2026 1080p Viu WEB-DL H264-HHWEB'},
+        ]
+        st = self.ui._spec_stats(downloads)
+        self.assertEqual(st['n_4k'], 2)
+        self.assertEqual(st['n_dv'], 1)
+        self.assertEqual(st['n_hdr'], 1)
+        self.assertEqual(st['n_high'], 2)
+        self.assertEqual(st['saved'], 8)
+
+        page_all = self.ui.make_page({'downloads': downloads}, {'enabled': True}, [])
+        self.assertIn('画质规格统计', str(page_all))
+        self.assertIn('省 8 版', str(page_all))
+        self.assertIn('plugin/RssSelect/filter', str(page_all))
+
+        page_1080 = self.ui.make_page(
+            {'downloads': downloads, 'active_filter': {'spec': '1080p', 'site': '憨憨'}},
+            {'enabled': True},
+            [],
+        )
+        cards = [n for n in page_1080 if 'rssselect-download-card' in str(n.get('props', {}).get('class', ''))]
+        self.assertEqual(len(cards), 1)
+        self.assertIn('剧C', str(cards[0]))
+
+        # 3. Outer switch in form is visible directly outside expansion panel
+        form, _ = self.ui.make_form({
+            'feed_count': 1, 'feed_0_url': 'https://a.example/rss', 'feed_0_site': 1, 'feed_0_name': '主站',
+        }, [{'title': '观众', 'value': 1}], [])
+        self.assertIn('展开编辑地址、站点与规则', str(form))
+
 
 if __name__ == '__main__':
     unittest.main()

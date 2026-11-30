@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — Spec hit-rate stats, quick filter chips, outer RSS switches & dark polish
+
+- **Quality spec dashboard**: Added「画质规格统计」card showing live hit rates for `2160p (4K)`, `DV / HDR` (with DV & HDR breakdown), `HQ / EDR / 60FPS / HFR`, and total duplicate releases saved via multi-candidate PK.
+- **Quick filter bar for「最近提交」**: Interactive `VChip` filter bar (`全部 / 2160p / DV·HDR / 高码·60FPS / 多版PK / 1080p / 整季·蓝光` + per-site chips) wired to `plugin/RssSelect/filter` API for one-click manual inspection.
+- **Outer RSS enable switches**: Moved each configured RSS source's `VSwitch` outside its collapsed editor panel so enable/disable status is visible and toggleable without expanding signed URLs.
+- **Dark-mode contrast & upgrade-off guard**: Added soft light backing to site favicon avatars for crisp dark-mode contrast, brightened card metadata & loser details, clarified window/baseline copy, and blocked queued BluRay upgrades when `allow_bluray_upgrade` is toggled off mid-wait.
+
 ## 0.3.0 — Production audit hardening & full traceability
 
 - **Live download `losers`明细**: Production download cards now persist and display competing candidates beaten in the same pool (`同池淘汰候选`), matching Dry-Run visibility.

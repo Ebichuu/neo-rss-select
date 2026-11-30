@@ -516,6 +516,8 @@ class Store:
             ]
             best_tier = int(work["best_tier"] or 0)
             if best_tier > 0:
+                if not self.allow_bluray_upgrade:
+                    continue
                 # Never downgrade-resubmit if an upgraded feed was disabled during the wait window.
                 candidates = [c for c in candidates if _medium_rank(c) > best_tier]
             if not candidates:
