@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — Lightweight per-title filter & expand-all toggle
+
+- **Per-title quick filter**: Added a compact collapsed `<details>` bar grouping recent downloads by show title with episode counts (e.g. `古乐风华录 (2)`), allowing one-click filtering by title without extra background overhead.
+- **Expand-all toggle**: Added an `展开全部` / `恢复折叠` chip so users can expand all loaded records at once for instant browser `Ctrl+F` search across titles, episodes, groups, and loser candidates.
+
 ## 0.3.1 — Spec hit-rate stats, quick filter chips, outer RSS switches & dark polish
 
 - **Quality spec dashboard**: Added「画质规格统计」card showing live hit rates for `2160p (4K)`, `DV / HDR` (with DV & HDR breakdown), `HQ / EDR / 60FPS / HFR`, and total duplicate releases saved via multi-candidate PK.

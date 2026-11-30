@@ -14,7 +14,7 @@ class RssSelect(_PluginBase):
     plugin_name = 'RSS优选订阅'
     plugin_desc = '多RSS按作品季集与整季终版择优，支持极致画质/P5、蓝光洗版、观察模式与Neo原生界面。'
     plugin_icon = 'https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png'
-    plugin_version = '0.3.1'
+    plugin_version = '0.3.2'
     plugin_author = 'Ebichuu'
     author_url = 'https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix = 'rssselect_'
@@ -61,7 +61,7 @@ class RssSelect(_PluginBase):
         ok = Runtime(self.get_data_path() / 'state', cfg, None).reset_work(work_key, action=action)
         return {'success': ok, 'work_key': work_key, 'action': action}
 
-    def api_set_filter(self, spec: str = '', site: str = ''):
+    def api_set_filter(self, spec: str = '', site: str = '', title: str = '', expand: str = ''):
         allowed_specs = ('', 'all', '2160p', 'dvhdr', 'high', 'pk', '1080p', 'pack')
         spec_val = spec if spec in allowed_specs else 'all'
         if spec_val == '':
@@ -69,8 +69,13 @@ class RssSelect(_PluginBase):
         site_val = str(site or '').strip()[:40]
         if site_val == 'all':
             site_val = ''
-        self.save_data('ui_filter', {'spec': spec_val, 'site': site_val})
-        return {'success': True, 'spec': spec_val, 'site': site_val}
+        title_val = str(title or '').strip()[:80]
+        if title_val == 'all':
+            title_val = ''
+        expand_val = str(expand or '').strip().lower() in ('1', 'true', 'yes', 'on')
+        state = {'spec': spec_val, 'site': site_val, 'title': title_val, 'expand': expand_val}
+        self.save_data('ui_filter', state)
+        return {'success': True, **state}
 
     def get_service(self):
         if not self._enabled:

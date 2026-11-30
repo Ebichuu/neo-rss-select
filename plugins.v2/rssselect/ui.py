@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.1', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.2', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -733,10 +733,12 @@ def _spec_stats_card(rows):
     ], 'mb-4')
 
 
-def _matches_filter(row, spec_key, site_filter, sites):
+def _matches_filter(row, spec_key, site_filter, sites, title_filter=''):
     name = str(row.get('resource_name') or row.get('version') or '')
     specs, _ = _resource_parts(name)
     sset = set(specs)
+    if title_filter and str(row.get('title') or '').strip() != title_filter:
+        return False
     if site_filter:
         row_site = row.get('site_name') or row.get('site') or next(
             (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(row.get('site_id'))),
@@ -759,9 +761,21 @@ def _matches_filter(row, spec_key, site_filter, sites):
     return True
 
 
+def _filter_params(spec, site, title, expand):
+    return {
+        'spec': spec or 'all',
+        'site': site or 'all',
+        'title': title or 'all',
+        'expand': '1' if expand else '0',
+    }
+
+
 def _filter_bar(downloads, active_filter, sites):
     cur_spec = str((active_filter or {}).get('spec') or 'all')
     cur_site = str((active_filter or {}).get('site') or '')
+    cur_title = str((active_filter or {}).get('title') or '')
+    cur_expand = bool((active_filter or {}).get('expand', False))
+
     spec_options = [
         ('all', '全部'),
         ('2160p', '2160p'),
@@ -775,7 +789,7 @@ def _filter_bar(downloads, active_filter, sites):
 
     chips = []
     for key, label in spec_options:
-        active = cur_spec == key
+        active = cur_spec == key and not cur_title
         chips.append(_node('VChip', text=label, props={
             'size': 'small',
             'variant': 'flat' if active else 'tonal',
@@ -785,7 +799,7 @@ def _filter_bar(downloads, active_filter, sites):
             'click': {
                 'api': 'plugin/RssSelect/filter',
                 'method': 'get',
-                'params': {'spec': key, 'site': cur_site or 'all'},
+                'params': _filter_params(key, cur_site, '' if key == 'all' else cur_title, cur_expand),
             },
         }))
 
@@ -809,10 +823,86 @@ def _filter_bar(downloads, active_filter, sites):
                 'click': {
                     'api': 'plugin/RssSelect/filter',
                     'method': 'get',
-                    'params': {'spec': cur_spec, 'site': s_key or 'all'},
+                    'params': _filter_params(cur_spec, s_key, cur_title, cur_expand),
                 },
             }))
-    return _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-3'}, content=chips)
+
+    if cur_title:
+        chips.append(_node('VChip', text=f'作品：{cur_title} ×', props={
+            'size': 'small',
+            'variant': 'flat',
+            'color': 'warning',
+            'style': {'cursor': 'pointer'},
+        }, events={
+            'click': {
+                'api': 'plugin/RssSelect/filter',
+                'method': 'get',
+                'params': _filter_params(cur_spec, cur_site, '', cur_expand),
+            },
+        }))
+
+    if len(downloads) > 8:
+        chips.append(_node('VChip', text='恢复折叠' if cur_expand else f'展开全部 ({len(downloads)})', props={
+            'size': 'small',
+            'variant': 'flat' if cur_expand else 'outlined',
+            **({'color': 'secondary'} if cur_expand else {}),
+            'style': {'cursor': 'pointer'},
+        }, events={
+            'click': {
+                'api': 'plugin/RssSelect/filter',
+                'method': 'get',
+                'params': _filter_params(cur_spec, cur_site, cur_title, not cur_expand),
+            },
+        }))
+
+    title_counts = {}
+    for r in downloads:
+        t = str(r.get('title') or '').strip()
+        if t:
+            title_counts[t] = title_counts.get(t, 0) + 1
+
+    bar_children = [_node('div', props={'class': 'd-flex align-center flex-wrap ga-2'}, content=chips)]
+    if len(title_counts) > 1:
+        sorted_titles = sorted(title_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:40]
+        title_chips = [
+            _node('VChip', text='全部作品', props={
+                'size': 'small',
+                'variant': 'flat' if not cur_title else 'tonal',
+                **({'color': 'primary'} if not cur_title else {}),
+                'style': {'cursor': 'pointer'},
+            }, events={
+                'click': {
+                    'api': 'plugin/RssSelect/filter',
+                    'method': 'get',
+                    'params': _filter_params(cur_spec, cur_site, '', cur_expand),
+                },
+            }),
+            *[
+                _node('VChip', text=f'{t} ({cnt})' if cnt > 1 else t, props={
+                    'size': 'small',
+                    'variant': 'flat' if cur_title == t else 'tonal',
+                    **({'color': 'warning'} if cur_title == t else {}),
+                    'style': {'cursor': 'pointer'},
+                }, events={
+                    'click': {
+                        'api': 'plugin/RssSelect/filter',
+                        'method': 'get',
+                        'params': _filter_params(cur_spec, cur_site, t, cur_expand),
+                    },
+                })
+                for t, cnt in sorted_titles
+            ],
+        ]
+        bar_children.append(_node('details', props={'class': 'mt-2'}, content=[
+            _text(
+                f'按作品名筛选 · 共 {len(title_counts)} 部（展开点选，或点击「展开全部」后用 Ctrl+F 搜索）',
+                'text-caption',
+                'summary',
+                style={'cursor': 'pointer', **SUBTLE_READABLE},
+            ),
+            _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mt-2'}, content=title_chips),
+        ]))
+    return _node('div', props={'class': 'mb-3'}, content=bar_children)
 
 
 def make_page(snapshot, config, sites):
@@ -875,9 +965,12 @@ def make_page(snapshot, config, sites):
     active_filter = snapshot.get('active_filter') or {}
     cur_spec = str(active_filter.get('spec') or 'all')
     cur_site = str(active_filter.get('site') or '')
+    cur_title = str(active_filter.get('title') or '')
+    cur_expand = bool(active_filter.get('expand', False))
+    has_active_filter = cur_spec != 'all' or bool(cur_site) or bool(cur_title)
     filtered_downloads = (
-        [r for r in downloads if _matches_filter(r, cur_spec, cur_site, sites)]
-        if (cur_spec != 'all' or cur_site)
+        [r for r in downloads if _matches_filter(r, cur_spec, cur_site, sites, cur_title)]
+        if has_active_filter
         else downloads
     )
 
@@ -885,14 +978,15 @@ def make_page(snapshot, config, sites):
         _node('div', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2 mt-4 mb-1'}, content=[
             _heading('最近提交', 'mdi-tray-arrow-down', color='success', page_mode=True),
             *([_text(f'筛选命中 {len(filtered_downloads)} / {len(downloads)} 条',
-                     'text-caption', style=SUBTLE_READABLE)] if (cur_spec != 'all' or cur_site) and downloads else []),
+                     'text-caption', style=SUBTLE_READABLE)] if has_active_filter and downloads else []),
         ]),
         _text('仅表示已提交下载（只比较等待窗口内新入池候选，不回查历史旧种，窗口外晚到不追洗单集）。',
               'text-caption mb-3', style=SUBTLE_READABLE),
     ])
     if downloads:
         nodes.append(_filter_bar(downloads, active_filter, sites))
-    nodes.extend(_download_card(r, sites) for r in filtered_downloads[:8])
+    visible_limit = len(filtered_downloads) if cur_expand else 8
+    nodes.extend(_download_card(r, sites) for r in filtered_downloads[:visible_limit])
     if not downloads:
         nodes.append(_surface([_node('VCardText', props={
             'class': 'd-flex align-center justify-center ga-2 py-6 text-medium-emphasis',
@@ -907,7 +1001,7 @@ def make_page(snapshot, config, sites):
             _page_icon('mdi-filter-off-outline', size=20),
             _text('当前筛选条件下暂无匹配记录，点击「全部」重置。', 'text-body-2'),
         ])]))
-    if len(filtered_downloads) > 8:
+    if not cur_expand and len(filtered_downloads) > 8:
         nodes.append(_node('VExpansionPanels', props={'class': 'mt-3', 'elevation': 0}, content=[
             _panel(
                 f'更早记录 · {start + 1}–{min(start + 8, len(filtered_downloads))}',

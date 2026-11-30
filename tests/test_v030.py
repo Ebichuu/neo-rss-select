@@ -257,6 +257,21 @@ class V030HardeningTests(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertIn('剧C', str(cards[0]))
 
+        # 2b. Per-title filter & expand-all toggle
+        page_title = self.ui.make_page(
+            {'downloads': downloads, 'active_filter': {'spec': 'all', 'site': '', 'title': '剧B', 'expand': True}},
+            {'enabled': True},
+            [],
+        )
+        cards_b = [n for n in page_title if 'rssselect-download-card' in str(n.get('props', {}).get('class', ''))]
+        self.assertEqual(len(cards_b), 1)
+        self.assertIn('剧B', str(cards_b[0]))
+        self.assertIn('作品：剧B ×', str(page_title))
+        many = [{'title': f'剧{i}', 'episode': 'S01E01', 'resource_name': 'Show 2160p DV'} for i in range(12)]
+        page_exp = self.ui.make_page({'downloads': many, 'active_filter': {'expand': True}}, {'enabled': True}, [])
+        cards_exp = [n for n in page_exp if 'rssselect-download-card' in str(n.get('props', {}).get('class', ''))]
+        self.assertEqual(len(cards_exp), 12)
+
         # 3. Outer switch in form is visible directly outside expansion panel
         form, _ = self.ui.make_form({
             'feed_count': 1, 'feed_0_url': 'https://a.example/rss', 'feed_0_site': 1, 'feed_0_name': '主站',
