@@ -1,4 +1,5 @@
 """MoviePilot Neo adapter. Network and downloads exist only behind this boundary."""
+import inspect
 import ipaddress
 import re
 import socket
@@ -20,6 +21,61 @@ class HeldPermanent(Held):
 
 class HeldTemporary(Held):
     """Transient hold (e.g. TMDB not updated yet) eligible for backed-off retry."""
+
+
+class SubmitRejected(Held):
+    """Definite pre-submit rejection guaranteed never to have reached the downloader."""
+
+
+class SubmitUnknown(Held):
+    """Safe human-readable detail when submit outcome cannot be confirmed."""
+
+
+def validate_configured_save_path(path, category=''):
+    """Validate a configured save path against Neo's download directory allowlist when available."""
+    if not path:
+        return None
+    try:
+        from app.helper.directory import DirectoryHelper, validate_download_save_path
+    except Exception:
+        return path
+    try:
+        dirs = DirectoryHelper().get_download_dirs()
+    except Exception:
+        dirs = None
+    if dirs == []:
+        # Fresh/unconfigured Neo instance (e.g. isolated smoke container); defer to Neo defaults.
+        return path
+    try:
+        return validate_download_save_path(path)
+    except ValueError as err:
+        prefix = f'分类「{category}」' if category else ''
+        raise SubmitRejected(f'{prefix}{err}（{path}）') from None
+
+
+_PRE_DOWNLOAD_REJECT_HINTS = (
+    '保存路径',
+    '允许的下载目录',
+    '下载被事件取消',
+)
+
+
+def check_configured_paths(config):
+    """Return safe diagnostic issues for any configured category path outside Neo's allowlist."""
+    cfg = config or {}
+    issues = []
+    for category, key in PATH_KEYS.items():
+        raw = str(cfg.get(key) or '').strip()
+        if not raw:
+            continue
+        try:
+            validate_configured_save_path(raw, category=category)
+        except SubmitRejected as err:
+            issues.append({
+                'title': f'分类下载路径配置异常：{category}',
+                'reason': f'{err}；请在 Neo「设定 → 目录」添加允许下载目录或修改插件路径',
+            })
+    return issues
 
 
 class NeoBackend:
@@ -392,10 +448,16 @@ class NeoBackend:
         return base_tags
 
     def submit(self, payload):
-        context = self.context(payload)
-        path = self.config.get(PATH_KEYS[payload['category']]) or None
+        try:
+            context = self.context(payload)
+        except Held as err:
+            raise SubmitRejected(str(err)) from None
+        category = str(payload.get('category') or '')
+        path = self.config.get(PATH_KEYS[category]) or None
+        if path:
+            path = validate_configured_save_path(path, category=category)
         label = self._resolve_tags(payload)
-        did = self.download.download_single(
+        kwargs = dict(
             context=context,
             downloader=self.config['downloader'] or None,
             save_path=path,
@@ -403,7 +465,27 @@ class NeoBackend:
             username='RSS优选订阅',
             source='RssSelect',
         )
+        supports_detail = False
+        try:
+            sig = inspect.signature(self.download.download_single)
+            supports_detail = 'return_detail' in sig.parameters
+        except (TypeError, ValueError):
+            supports_detail = False
+        if supports_detail:
+            kwargs['return_detail'] = True
+        raw = self.download.download_single(**kwargs)
+        err_msg = ''
+        if supports_detail and isinstance(raw, tuple) and len(raw) >= 2:
+            did, err_msg = raw[0], str(raw[1] or '').strip()
+        else:
+            did = raw
         if not did:
+            if err_msg:
+                if any(hint in err_msg for hint in _PRE_DOWNLOAD_REJECT_HINTS):
+                    prefix = f'分类「{category}」' if category else ''
+                    path_hint = f'（{path}）' if path else ''
+                    raise SubmitRejected(f'{prefix}{err_msg}{path_hint}')
+                raise SubmitUnknown(f'提交结果未知（{err_msg}），已阻止自动重试')
             return None
         tasks = self.download.list_torrents(
             hashs=[str(did)],

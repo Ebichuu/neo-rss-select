@@ -36,12 +36,12 @@ _PLATFORM_PATTERNS = (
 _NON_GROUP_TOKENS = frozenset({
     'CR', 'LINETV', 'BAHA', 'VIU', 'FRIDAY', 'AMZN', 'NF', 'DSNP', 'MAX', 'HMAX', 'ATV',
     'YK', 'TX', 'IQIYI', 'BILIBILI', 'MGTV', 'WEB-DL', 'WEBRIP', 'WEB', 'REMUX', 'BLURAY',
-    'HDR', 'DV', 'HQ', 'EDR', 'HFR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
+    'HDR', 'DV', 'HQ', 'EDR', 'HFR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'AV1', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
     '60FPS', '50FPS', '10BIT', '8BIT',
 })
 
 _NON_GROUP_RE = re.compile(
-    r'(?i)(?:HDR10\+?|DOVI|EDR|HFR|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
+    r'(?i)(?:HDR10\+?|DOVI|EDR|HFR|AV1|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
     r'OPUS[\d .]*|(?:4320|2160|1080|720|480)[pi]|[xh][ .]?26[45]|(?:60|50)FPS|10BIT|2AUDIO(?:S)?)',
 )
 

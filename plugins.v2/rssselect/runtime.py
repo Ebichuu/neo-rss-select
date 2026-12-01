@@ -312,23 +312,38 @@ class Runtime:
                         existing = self.backend.exists(payload)
                     except Exception:
                         self.store.record_outcome(claim, 'failure', now=now)
-                        issues.append({**record, 'work_key': claim.work_key, 'reason': '库存核验失败，本轮未提交'})
+                        reason = '库存核验失败，本轮未提交'
+                        record['status'] = 'failed'
+                        record['reason'] = reason
+                        issues.append({**record, 'work_key': claim.work_key, 'reason': reason})
                         continue
                     if existing is True:
                         self.store.record_outcome(claim, 'success', now=now)
                         record['status'] = 'existing'
+                        record.pop('reason', None)
                         continue
                     if existing is not False:
                         self.store.record_outcome(claim, 'failure', now=now)
-                        issues.append({**record, 'work_key': claim.work_key, 'reason': '库存未知，暂不提交'})
+                        reason = '库存未知，暂不提交'
+                        record['status'] = 'failed'
+                        record['reason'] = reason
+                        issues.append({**record, 'work_key': claim.work_key, 'reason': reason})
                         continue
+                    submit_rejected = None
+                    submit_unknown_reason = ''
                     try:
                         did = self.backend.submit(payload)
-                    except Exception:
+                    except Exception as err:
                         did = None
+                        ename = type(err).__name__
+                        if ename == 'SubmitRejected':
+                            submit_rejected = _safe_text(str(err)) or '提交被 Neo 拒绝（未发往下载器）'
+                        elif ename == 'SubmitUnknown':
+                            submit_unknown_reason = _safe_text(str(err))
                     if did:
                         self.store.record_outcome(claim, 'success', now=now)
                         record['status'] = 'submitted'
+                        record.pop('reason', None)
                         selected = {
                             **record,
                             'title': _safe_text(payload.get('title', record.get('title', ''))),
@@ -339,13 +354,46 @@ class Runtime:
                             'date': datetime.fromtimestamp(now).isoformat(timespec='seconds'),
                         }
                         display['downloads'].insert(0, selected)
-                    else:
-                        self.store.record_outcome(claim, 'unknown', now=now)
+                    elif submit_rejected is not None:
+                        self.store.record_outcome(claim, 'failure', now=now)
+                        record['status'] = 'failed'
+                        record['reason'] = submit_rejected
                         issues.append({
                             **record,
                             'work_key': claim.work_key,
-                            'reason': '提交结果未知，已阻止自动重试',
+                            'reason': submit_rejected,
                         })
+                    else:
+                        self.store.record_outcome(claim, 'unknown', now=now)
+                        reason = submit_unknown_reason or '提交结果未知，已阻止自动重试'
+                        record['status'] = 'unknown'
+                        record['reason'] = reason
+                        issues.append({
+                            **record,
+                            'work_key': claim.work_key,
+                            'reason': reason,
+                        })
+
+            seen_issue_keys = {row.get('work_key') for row in issues if row.get('work_key')}
+            for work in self.store.public_report():
+                if work['state'] not in ('unknown', 'failed'):
+                    continue
+                wk = work['work_key']
+                if wk in seen_issue_keys:
+                    continue
+                rec = dict(display.get('records', {}).get(wk, {'title': wk}))
+                default_reason = (
+                    '提交待确认，不自动重试（可通过接口重置或忽略）'
+                    if work['state'] == 'unknown'
+                    else '提交或库存核验失败，冷却后有限重试'
+                )
+                issues.insert(0, {
+                    **rec,
+                    'work_key': wk,
+                    'status': work['state'],
+                    'reason': _safe_text(rec.get('reason') or default_reason),
+                })
+                seen_issue_keys.add(wk)
 
             display['issues'] = issues[:100]
             display['checked_at'] = now
@@ -356,10 +404,18 @@ class Runtime:
         now = time.time() if now is None else now
         with _scan_lock(self.path / 'scan.lock'):
             ok = self.store.reset_work(work_key, action=action, now=now)
-            if ok and action == 'dismiss':
+            if ok:
                 display = self._read()
                 if work_key in display['records']:
-                    display['records'][work_key]['status'] = 'existing'
+                    display['records'][work_key].pop('reason', None)
+                    if action == 'dismiss':
+                        display['records'][work_key]['status'] = 'existing'
+                    else:
+                        display['records'][work_key]['status'] = 'pending'
+                display['issues'] = [
+                    row for row in display.get('issues', [])
+                    if row.get('work_key') != work_key
+                ]
                 self._write(display)
             return ok
 
@@ -373,6 +429,7 @@ class Runtime:
         waiting = []
         history = []
         issues = list(display.get('issues', []))
+        seen_issue_keys = {row.get('work_key') for row in issues if row.get('work_key')}
         observed = display.get('observed', [])
         observed_keys = {row.get('work_key') for row in observed if row.get('work_key')} if self.config.get('dry_run') else set()
         for work in report:
@@ -403,15 +460,19 @@ class Runtime:
                     record['remaining'] = '候选池等待下一轮择优'
                 waiting.append(record)
             elif work['state'] in ('unknown', 'failed'):
-                issues.append({
-                    **record,
-                    'work_key': wk,
-                    'reason': (
+                if wk not in seen_issue_keys:
+                    default_reason = (
                         '提交待确认，不自动重试（可通过接口重置或忽略）'
                         if work['state'] == 'unknown'
-                        else '库存核验失败，冷却后有限重试'
-                    ),
-                })
+                        else '提交或库存核验失败，冷却后有限重试'
+                    )
+                    issues.append({
+                        **record,
+                        'work_key': wk,
+                        'status': work['state'],
+                        'reason': _safe_text(record.get('reason') or default_reason),
+                    })
+                    seen_issue_keys.add(wk)
             else:
                 history.append({
                     **record,

@@ -278,6 +278,114 @@ class V030HardeningTests(unittest.TestCase):
         }, [{'title': '观众', 'value': 1}], [])
         self.assertIn('展开编辑地址、站点与规则', str(form))
 
+    def test_v033_submit_rejected_vs_unknown_and_persistent_issue_reasons(self):
+        """Pre-submit path rejection records 'failed' with exact reason & survives later scans."""
+        import json
+        backend_mod = self.be
+
+        class RejectThenFixBackend:
+            def __init__(self, feat_mod):
+                self.feat = feat_mod
+                self.items = {}
+                self.mode = 'reject_path'
+                self.sent = []
+
+            def fetch(self, feed):
+                return self.items.get(feed['id'], [])
+
+            def recognize(self, item, feed):
+                feats = self.feat.extract_features(item['title'], item.get('size', 0))
+                return {
+                    'tmdbid': item['tmdbid'], 'season': 1, 'episode': item['ep'], 'episode_end': item['ep'],
+                    'scope_type': 'episode', 'episode_valid': True,
+                    'source': feats['source'], 'platform': feats['platform'],
+                    'category': 'series', 'resolution': feats['resolution'],
+                    'size': feats['size'], 'medium': feats['medium'],
+                    'hdr_tier': feats['hdr_tier'], 'hq': feats['hq'],
+                    'fps60': feats['fps60'], 'sdre': feats['sdre'],
+                    'codec_rank': feats['codec_rank'], 'audio_rank': feats['audio_rank'],
+                    'official': feats['official'], 'neo_priority': 1,
+                    'title': item['title'],
+                    'payload': {
+                        'item': item, 'feed': dict(feed),
+                        'tmdbid': item['tmdbid'], 'season': 1, 'episode': item['ep'], 'episode_end': item['ep'],
+                        'scope_type': 'episode', 'category': '纪录片',
+                        'title': '蓝色星球3', 'site': '憨憨', 'size': feats['size'], 'medium': feats['medium'],
+                    },
+                }
+
+            def exists(self, payload):
+                return False
+
+            def submit(self, payload):
+                if self.mode == 'reject_path':
+                    raise backend_mod.SubmitRejected('分类「纪录片」保存路径不在允许的下载目录范围内（/vol02/20-其他）')
+                if self.mode == 'unknown_detail':
+                    raise backend_mod.SubmitUnknown('提交结果未知（下载器无响应），已阻止自动重试')
+                self.sent.append(payload)
+                return 'b' * 40
+
+        b = RejectThenFixBackend(self.feat)
+        cfg = {'feeds': [{'id': 'f1', 'enabled': True, 'name': 'HH', 'policy': 'auto', 'rules': [], 'tags': 'HH'}]}
+        rt = self.rt.Runtime(self.temp.name, cfg, b)
+        rt.run(now=0)
+
+        # 1. Pre-submit path rejection -> state='failed' (NOT 'unknown'), exact reason persisted
+        b.items = {'f1': [{'id': 'doc1', 'tmdbid': 208929, 'ep': 5, 'title': 'Blue Planet III S01E05 2160p DV-HHWEB', 'size': 3000}]}
+        snap = rt.run(now=10)
+        rep = {w['work_key']: w for w in rt.store.public_report()}
+        self.assertEqual(rep['tv:208929:1:5']['state'], 'failed')
+        self.assertTrue(any('保存路径不在允许的下载目录范围内' in i.get('reason', '') for i in snap['issues']))
+
+        # 2. Subsequent empty scan MUST preserve active failed/unknown items in display.json['issues']
+        rt.run(now=60)
+        persisted = json.loads((pathlib.Path(self.temp.name) / 'display.json').read_text(encoding='utf-8'))
+        self.assertTrue(any(
+            i.get('work_key') == 'tv:208929:1:5' and '保存路径不在允许的下载目录范围内' in i.get('reason', '')
+            for i in persisted['issues']
+        ))
+
+        # 3. Once user fixes the allowed path, bounded backoff retry (RETRY_SECONDS=1800) recovers cleanly!
+        b.mode = 'ok'
+        snap_ok = rt.run(now=2000)
+        self.assertEqual(len(b.sent), 1)
+        self.assertEqual(snap_ok['totals']['downloads'], 1)
+        self.assertEqual(snap_ok['totals']['attention'], 0)
+
+        # 4. Genuine SubmitUnknown stays frozen in 'unknown', persists across scans, and clears on dismiss
+        b.mode = 'unknown_detail'
+        b.items['f1'].append({'id': 'doc2', 'tmdbid': 208929, 'ep': 6, 'title': 'Blue Planet III S01E06 2160p DV-HHWEB', 'size': 3000})
+        rt.run(now=3000)
+        rt.run(now=3100)  # later empty scan
+        persisted2 = json.loads((pathlib.Path(self.temp.name) / 'display.json').read_text(encoding='utf-8'))
+        self.assertTrue(any(
+            i.get('work_key') == 'tv:208929:1:6' and '下载器无响应' in i.get('reason', '')
+            for i in persisted2['issues']
+        ))
+        self.assertTrue(rt.reset_work('tv:208929:1:6', action='dismiss', now=3200))
+        persisted3 = json.loads((pathlib.Path(self.temp.name) / 'display.json').read_text(encoding='utf-8'))
+        self.assertFalse(any(i.get('work_key') == 'tv:208929:1:6' for i in persisted3['issues']))
+
+        # 5. NeoBackend.submit() inspects return_detail=True and classifies Neo path rejection as SubmitRejected
+        class FakeDownload:
+            def download_single(self, context, downloader=None, save_path=None, label=None,
+                                username=None, source=None, return_detail=False):
+                return (None, '保存路径不在允许的下载目录范围内') if return_detail else None
+
+            def list_torrents(self, **kwargs):
+                return []
+
+        nb = object.__new__(backend_mod.NeoBackend)
+        nb.config = {'downloader': '', 'tags': 'RSSSELECT', 'path_documentary': '/vol02/20-其他'}
+        nb.download = FakeDownload()
+        nb.context = lambda payload: object()
+        with self.assertRaises(backend_mod.SubmitRejected) as ctx:
+            nb.submit({'category': '纪录片', 'scope_type': 'episode', 'feed': {}})
+        self.assertIn('保存路径不在允许的下载目录范围内', str(ctx.exception))
+
+        # 6. AV1 is never misparsed as a release group
+        self.assertEqual(self.feat.extract_group('Show S01 1080p BluRay OPUS-AV1'), '')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3 — Pre-submit path validation, explicit reject vs unknown & persistent issue reasons
+
+- **Pre-submit path validation & Neo `return_detail` support**: Validates configured category save paths against Neo's official `validate_download_save_path` contract before touching the downloader, and reads `(did, err_msg)` via `download_single(..., return_detail=True)` when supported.
+- **Explicit pre-qB rejection vs genuine `unknown`**: Deterministic rejections before downloader dispatch (e.g. `保存路径不在允许的下载目录范围内`, event cancellation, or identity drift) now record as bounded-retry `failed` instead of freezing the entire season as `unknown`, so fixing the Neo directory allowlist lets pending episodes recover cleanly.
+- **Persistent issue reasons in `display.json` and UI**: Active `unknown` and `failed` works preserve their exact redacted failure reasons across subsequent scans in both `display.json['issues']` and the「暂缓 / 需留意」panel (and clean up immediately on `reset` / `dismiss`).
+- **Proactive path config warning**: `get_page()` proactively checks configured category paths against Neo's download directory allowlist and surfaces misconfigured categories in「暂缓 / 需留意」before a torrent hits them.
+- **Release-group parsing**: Added `AV1` to non-group tokens so codec names are never misparsed as release groups.
+
 ## 0.3.2 — Lightweight per-title filter & expand-all toggle
 
 - **Per-title quick filter**: Added a compact collapsed `<details>` bar grouping recent downloads by show title with episode counts (e.g. `古乐风华录 (2)`), allowing one-click filtering by title without extra background overhead.

@@ -59,7 +59,7 @@ _SOURCE_MAP = {
 _NON_GROUP_TOKENS = frozenset({
     'CR', 'LINETV', 'BAHA', 'VIU', 'FRIDAY', 'AMZN', 'NF', 'DSNP', 'MAX', 'HMAX', 'ATV',
     'YK', 'TX', 'IQIYI', 'BILIBILI', 'MGTV', 'WEB-DL', 'WEBRIP', 'WEB', 'REMUX', 'BLURAY',
-    'HDR', 'DV', 'HQ', 'EDR', 'HFR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
+    'HDR', 'DV', 'HQ', 'EDR', 'HFR', 'HLG', 'SDRE', 'HEVC', 'AVC', 'AV1', 'FLAC', 'ATMOS', 'TRUEHD', 'OPUS',
     '60FPS', '50FPS', '10BIT', '8BIT',
 })
 
@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.2', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.3', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -510,7 +510,7 @@ def _resource_parts(name):
     if (
         group.upper() in _NON_GROUP_TOKENS
         or re.fullmatch(
-            r'(?i)(?:HDR10\+?|DOVI|EDR|HFR|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
+            r'(?i)(?:HDR10\+?|DOVI|EDR|HFR|AV1|DDP?A?[\d .]*|AAC[\d .]*|DTS(?:-?HD)?|TRUEHD|ATMOS|FLAC[\d .]*|'
             r'OPUS[\d .]*|(?:4320|2160|1080|720|480)[pi]|[xh][ .]?26[45]|(?:60|50)FPS|10BIT|2AUDIO(?:S)?)',
             group,
         )
@@ -1032,7 +1032,8 @@ def make_page(snapshot, config, sites):
                         _text(row.get('title') or '待识别作品', 'text-body-2 font-weight-semibold'),
                         *([_text(
                             ' · '.join(str(x) for x in [row.get('episode'), row.get('feed'), row.get('work_key')] if x),
-                            'text-caption text-medium-emphasis mt-1',
+                            'text-caption mt-1',
+                            style=SUBTLE_READABLE,
                         )] if any(row.get(k) for k in ('episode', 'feed', 'work_key')) else []),
                         _text(row.get('reason') or {
                             'submitted': '已提交',
@@ -1041,7 +1042,7 @@ def make_page(snapshot, config, sites):
                             'unknown': '结果待确认',
                             'claimed': '正在核验',
                             'failed': '待重试',
-                        }.get(row.get('status'), '已处理'), 'text-body-2 text-medium-emphasis mt-2'),
+                        }.get(row.get('status'), '已处理'), 'text-body-2 mt-2', style=SUBTLE_READABLE),
                     ], 'pa-3 mb-2') for row in records
                 ],
             ))
