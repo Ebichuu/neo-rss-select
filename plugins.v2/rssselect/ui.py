@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.3', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.4', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -532,6 +532,17 @@ def _spec_chips(name):
     return chips, source
 
 
+def _format_display_date(raw):
+    text = str(raw or '').strip()
+    if not text:
+        return ''
+    if 'T' in text:
+        text = text.replace('T', ' ')
+        if len(text) == 19 and text.endswith(':00'):
+            text = text[:16]
+    return text
+
+
 def _download_card(row, sites):
     name = str(row.get('resource_name') or row.get('version') or '')
     chips, source = _spec_chips(name)
@@ -567,24 +578,52 @@ def _download_card(row, sites):
         title_children.append(_node('VChip', text='蓝光洗版', props={
             'size': 'small', 'variant': 'tonal', 'color': 'warning',
         }))
-
-    meta_parts = [row.get('date'), site, row.get('size_text')]
-    if int(row.get('competing') or 0) > 1:
-        meta_parts.append(f"{int(row['competing'])} 版择一")
-
-    card_children = [
-        _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 mb-2'},
-              content=title_children),
-        _node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mb-3'}, content=chips),
-        *([_node('div', props={'class': 'd-flex align-center ga-1 text-body-2 text-medium-emphasis mb-2'}, content=[
+    if source:
+        title_children.append(_node('div', props={'class': 'd-flex align-center ga-1 text-body-2 text-medium-emphasis'}, content=[
             _page_icon('mdi-play-circle-outline', size=15),
             _text('来源 · ' + source, 'text-body-2 text-medium-emphasis', tag='span'),
-        ])] if source else []),
-        _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-2'}, content=[
-            _text(status, 'text-caption', tag='span', style=SUBTLE_READABLE),
-            *([_site_icon_node(site_icon, size=18)] if site_icon else []),
-            *([_text(' · '.join(str(x) for x in meta_parts if x),
-                     'text-caption', tag='span', style=SUBTLE_READABLE)] if any(meta_parts) else []),
+        ]))
+
+    left_zone = _node('div', props={'style': {'flex': '1 1 320px', 'minWidth': '0'}}, content=[
+        _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 pb-0 mb-2'},
+              content=title_children),
+        _node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2'}, content=chips),
+    ])
+
+    size_text = str(row.get('size_text') or '').strip()
+    competing = int(row.get('competing') or 0)
+    date_text = _format_display_date(row.get('date'))
+
+    right_top = []
+    if size_text:
+        right_top.append(_text(size_text, 'font-weight-semibold', tag='span', style={'fontSize': '14px'}))
+    if competing > 1:
+        right_top.append(_node('VChip', text=f'{competing} 版择一', props={
+            'size': 'x-small', 'variant': 'tonal', 'color': 'success',
+        }))
+    right_top.append(_text(status, 'text-caption', tag='span', style=SUBTLE_READABLE))
+
+    right_bottom_parts = [x for x in (site, date_text) if x]
+    right_bottom = []
+    if site_icon:
+        right_bottom.append(_site_icon_node(site_icon, size=18))
+    if right_bottom_parts:
+        right_bottom.append(_text(' · '.join(str(x) for x in right_bottom_parts),
+                                  'text-caption', tag='span', style=SUBTLE_READABLE))
+
+    right_zone = _node('div', props={
+        'class': 'd-flex flex-column align-end ga-1',
+        'style': {'flex': '0 1 auto', 'marginLeft': 'auto', 'textAlign': 'right'},
+    }, content=[
+        _node('div', props={'class': 'd-flex align-center justify-end flex-wrap ga-2'}, content=right_top),
+        *([_node('div', props={'class': 'd-flex align-center justify-end flex-wrap ga-2'}, content=right_bottom)]
+          if right_bottom else []),
+    ])
+
+    card_children = [
+        _node('div', props={'class': 'd-flex align-start justify-space-between flex-wrap ga-3 mb-2'}, content=[
+            left_zone,
+            right_zone,
         ]),
         _node('details', props={'class': 'mt-2', 'style': dict(DETAILS_STYLE)}, content=[
             _text('完整资源名', 'text-caption', 'summary', style={'cursor': 'pointer', **SUBTLE_READABLE}),
@@ -605,7 +644,7 @@ def _download_card(row, sites):
                 for l in losers
             ],
         ]))
-    return _surface(card_children, 'rssselect-download-card pa-4 mb-3')
+    return _surface(card_children, 'rssselect-download-card py-3 px-4 mb-3')
 
 
 def _waiting_card(row):
@@ -624,39 +663,50 @@ def _waiting_card(row):
             'size': 'small', 'variant': 'tonal', 'color': 'info',
         }))
 
-    children = [
-        _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 mb-2'},
+    left_zone = _node('div', props={'style': {'flex': '1 1 300px', 'minWidth': '0'}}, content=[
+        _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 pb-0 mb-2'},
               content=title_children),
-    ]
-    if chips:
-        children.append(_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mb-2'}, content=chips))
-    children.append(_node('div', props={'class': 'd-flex align-center ga-1 mt-1'}, content=[
-        _page_icon('mdi-timer-sand', size=15, color='info'),
-        _text(row.get('remaining') or '等待下轮检查', 'text-body-2 font-weight-medium', tag='span'),
-    ]))
+        *([_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2'}, content=chips)] if chips else []),
+    ])
+
     sub_info = ' · '.join(str(x) for x in [
         ('当前领先：' + source) if source else '',
         row.get('size_text'),
         row.get('feed'),
     ] if x)
-    if sub_info:
-        children.append(_text(sub_info, 'text-caption text-medium-emphasis mt-1'))
+    right_zone = _node('div', props={
+        'class': 'd-flex flex-column align-end ga-1',
+        'style': {'flex': '0 1 auto', 'marginLeft': 'auto', 'textAlign': 'right'},
+    }, content=[
+        _node('div', props={'class': 'd-flex align-center justify-end ga-1'}, content=[
+            _page_icon('mdi-timer-sand', size=15, color='info'),
+            _text(row.get('remaining') or '等待下轮检查', 'text-body-2 font-weight-medium', tag='span'),
+        ]),
+        *([_text(sub_info, 'text-caption', style=SUBTLE_READABLE)] if sub_info else []),
+    ])
+
+    children = [
+        _node('div', props={'class': 'd-flex align-start justify-space-between flex-wrap ga-3'}, content=[
+            left_zone,
+            right_zone,
+        ]),
+    ]
 
     cands = row.get('candidates') or []
     if len(cands) > 1:
         children.append(_node('details', props={'class': 'mt-2', 'style': dict(DETAILS_STYLE)}, content=[
-            _text(f'查看候选池 · {len(cands)} 条', 'text-caption text-medium-emphasis', 'summary',
-                  style={'cursor': 'pointer'}),
+            _text(f'查看候选池 · {len(cands)} 条', 'text-caption', 'summary',
+                  style={'cursor': 'pointer', **SUBTLE_READABLE}),
             *[
                 _text(
                     f'{idx}. ' + ' · '.join(str(x) for x in [c.get('size_text'), c.get('resource_name')] if x),
-                    'mt-1 text-medium-emphasis',
+                    'mt-1',
                     style=MONO,
                 )
                 for idx, c in enumerate(cands, 1)
             ],
         ]))
-    return _surface(children, 'pa-4 mb-3')
+    return _surface(children, 'py-3 px-4 mb-3')
 
 
 def _spec_stats(rows):
@@ -787,10 +837,13 @@ def _filter_bar(downloads, active_filter, sites):
     if any(_matches_filter(r, 'pack', '', sites) for r in downloads):
         spec_options.append(('pack', '整季 / 蓝光'))
 
-    chips = []
+    spec_chips = [
+        _text('规格', 'text-caption font-weight-medium', tag='span',
+              style={'minWidth': '32px', **SUBTLE_READABLE}),
+    ]
     for key, label in spec_options:
         active = cur_spec == key and not cur_title
-        chips.append(_node('VChip', text=label, props={
+        spec_chips.append(_node('VChip', text=label, props={
             'size': 'small',
             'variant': 'flat' if active else 'tonal',
             **({'color': 'primary'} if active else {}),
@@ -803,49 +856,14 @@ def _filter_bar(downloads, active_filter, sites):
             },
         }))
 
-    site_names = []
-    for r in downloads:
-        sn = r.get('site_name') or r.get('site') or next(
-            (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(r.get('site_id'))),
-            '',
-        )
-        if sn and sn not in site_names:
-            site_names.append(str(sn))
-    if len(site_names) > 1:
-        for s_key, s_label in [('', '全部站点'), *[(s, s) for s in site_names]]:
-            active = cur_site == s_key
-            chips.append(_node('VChip', text=s_label, props={
-                'size': 'small',
-                'variant': 'flat' if active else 'outlined',
-                **({'color': 'info'} if active else {}),
-                'style': {'cursor': 'pointer'},
-            }, events={
-                'click': {
-                    'api': 'plugin/RssSelect/filter',
-                    'method': 'get',
-                    'params': _filter_params(cur_spec, s_key, cur_title, cur_expand),
-                },
-            }))
-
-    if cur_title:
-        chips.append(_node('VChip', text=f'作品：{cur_title} ×', props={
-            'size': 'small',
-            'variant': 'flat',
-            'color': 'warning',
-            'style': {'cursor': 'pointer'},
-        }, events={
-            'click': {
-                'api': 'plugin/RssSelect/filter',
-                'method': 'get',
-                'params': _filter_params(cur_spec, cur_site, '', cur_expand),
-            },
-        }))
-
+    row1_children = [
+        _node('div', props={'class': 'd-flex align-center flex-wrap ga-2'}, content=spec_chips),
+    ]
     if len(downloads) > 8:
-        chips.append(_node('VChip', text='恢复折叠' if cur_expand else f'展开全部 ({len(downloads)})', props={
+        row1_children.append(_node('VChip', text='恢复折叠' if cur_expand else f'展开全部 ({len(downloads)})', props={
             'size': 'small',
             'variant': 'flat' if cur_expand else 'outlined',
-            **({'color': 'secondary'} if cur_expand else {}),
+            **({'color': 'primary'} if cur_expand else {}),
             'style': {'cursor': 'pointer'},
         }, events={
             'click': {
@@ -855,13 +873,59 @@ def _filter_bar(downloads, active_filter, sites):
             },
         }))
 
+    rows = [
+        _node('div', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2'}, content=row1_children),
+    ]
+
+    site_names = []
+    for r in downloads:
+        sn = r.get('site_name') or r.get('site') or next(
+            (s.get('title', '') for s in sites or [] if str(s.get('value')) == str(r.get('site_id'))),
+            '',
+        )
+        if sn and sn not in site_names:
+            site_names.append(str(sn))
+
+    if len(site_names) > 1 or cur_title:
+        row2_chips = []
+        if len(site_names) > 1:
+            row2_chips.append(_text('站点', 'text-caption font-weight-medium', tag='span',
+                                    style={'minWidth': '32px', **SUBTLE_READABLE}))
+            for s_key, s_label in [('', '全部站点'), *[(s, s) for s in site_names]]:
+                active = cur_site == s_key
+                row2_chips.append(_node('VChip', text=s_label, props={
+                    'size': 'small',
+                    'variant': 'flat' if active else 'tonal',
+                    **({'color': 'info'} if active else {}),
+                    'style': {'cursor': 'pointer'},
+                }, events={
+                    'click': {
+                        'api': 'plugin/RssSelect/filter',
+                        'method': 'get',
+                        'params': _filter_params(cur_spec, s_key, cur_title, cur_expand),
+                    },
+                }))
+        if cur_title:
+            row2_chips.append(_node('VChip', text=f'作品：{cur_title} ×', props={
+                'size': 'small',
+                'variant': 'flat',
+                'color': 'warning',
+                'style': {'cursor': 'pointer'},
+            }, events={
+                'click': {
+                    'api': 'plugin/RssSelect/filter',
+                    'method': 'get',
+                    'params': _filter_params(cur_spec, cur_site, '', cur_expand),
+                },
+            }))
+        rows.append(_node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mt-2'}, content=row2_chips))
+
     title_counts = {}
     for r in downloads:
         t = str(r.get('title') or '').strip()
         if t:
             title_counts[t] = title_counts.get(t, 0) + 1
 
-    bar_children = [_node('div', props={'class': 'd-flex align-center flex-wrap ga-2'}, content=chips)]
     if len(title_counts) > 1:
         sorted_titles = sorted(title_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:40]
         title_chips = [
@@ -893,16 +957,20 @@ def _filter_bar(downloads, active_filter, sites):
                 for t, cnt in sorted_titles
             ],
         ]
-        bar_children.append(_node('details', props={'class': 'mt-2'}, content=[
+        rows.append(_node('VDivider', props={'class': 'my-2'}))
+        rows.append(_node('details', props={'style': {'paddingTop': '2px'}}, content=[
             _text(
-                f'按作品名筛选 · 共 {len(title_counts)} 部（展开点选，或点击「展开全部」后用 Ctrl+F 搜索）',
+                f'按作品筛选 · 共 {len(title_counts)} 部（点选即过滤，或点右上「展开全部」配合 Ctrl+F 搜索）',
                 'text-caption',
                 'summary',
-                style={'cursor': 'pointer', **SUBTLE_READABLE},
+                style={'cursor': 'pointer', 'lineHeight': '1.6', **SUBTLE_READABLE},
             ),
-            _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mt-2'}, content=title_chips),
+            _node('div', props={
+                'class': 'd-flex align-center flex-wrap ga-2 mt-2',
+                'style': {'maxHeight': '144px', 'overflowY': 'auto', 'paddingRight': '4px'},
+            }, content=title_chips),
         ]))
-    return _node('div', props={'class': 'mb-3'}, content=bar_children)
+    return _surface(rows, 'py-3 px-4 mb-3')
 
 
 def make_page(snapshot, config, sites):

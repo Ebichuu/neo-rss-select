@@ -386,6 +386,24 @@ class V030HardeningTests(unittest.TestCase):
         # 6. AV1 is never misparsed as a release group
         self.assertEqual(self.feat.extract_group('Show S01 1080p BluRay OPUS-AV1'), '')
 
+        # 7. v0.3.4: /filter API declares auth='bear', display date trims 'T'/':00', filter bar uses structured rows
+        init_src = (ROOT / '__init__.py').read_text(encoding='utf-8')
+        self.assertIn("'auth': 'bear'", init_src)
+        self.assertEqual(self.ui._format_display_date('2026-12-01T15:10:00'), '2026-12-01 15:10')
+        self.assertEqual(self.ui._format_display_date('2026-01-01'), '2026-01-01')
+        page_bar = self.ui.make_page({
+            'downloads': [
+                {'title': '剧A', 'episode': 'S01E01', 'site': '观众', 'size_text': '12.34 GB',
+                 'date': '2026-12-01T15:10:00', 'resource_name': 'ShowA S01E01 2160p DV-ADWeb'},
+                {'title': '剧B', 'episode': 'S01E02', 'site': '憨憨', 'size_text': '1.20 GB',
+                 'date': '2026-12-01T14:20:00', 'resource_name': 'ShowB S01E02 1080p-HHWEB'},
+            ],
+        }, {'enabled': True}, [])
+        rendered = str(page_bar)
+        self.assertIn('规格', rendered)
+        self.assertIn('站点', rendered)
+        self.assertIn('2026-12-01 15:10', rendered)
+
 
 if __name__ == '__main__':
     unittest.main()

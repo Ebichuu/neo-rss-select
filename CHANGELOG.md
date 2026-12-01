@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4 — Filter API auth fix, structured filter toolbar & balanced 2-zone cards
+
+- **Fixed interactive filter clicks**: Added `'auth': 'bear'` to `/filter` in `get_api()` so MoviePilot Neo's web UI (`PageRender.vue` Bearer JWT) is authorized instead of silently failing with 403 on `verify_apikey`. Spec, site, per-title, and expand-all chips now apply immediately.
+- **Structured filter toolbar card**: Wrapped「最近提交」filter controls in a native surface card with labeled `规格` / `站点` rows, right-aligned `展开全部` toggle, divider-separated collapsible「按作品筛选」row (fixing top-edge clipping), and a bounded scrollable chip tray (`maxHeight: 144px`).
+- **Balanced 2-zone card layout**: Redesigned download and waiting cards into a responsive left/right layout (title, episode, source, and spec badges on the left; file size, PK badge, status, site favicon, and cleaned timestamp `YYYY-MM-DD HH:MM` on the right), eliminating desktop right-side empty space while keeping 390px mobile wrap-safe.
+
 ## 0.3.3 — Pre-submit path validation, explicit reject vs unknown & persistent issue reasons
 
 - **Pre-submit path validation & Neo `return_detail` support**: Validates configured category save paths against Neo's official `validate_download_save_path` contract before touching the downloader, and reads `(did, err_msg)` via `download_single(..., return_detail=True)` when supported.
