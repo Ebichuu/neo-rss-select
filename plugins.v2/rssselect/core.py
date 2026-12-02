@@ -105,6 +105,46 @@ def _medium_rank(candidate: Candidate) -> int:
     return MEDIUM_RANKS.get(candidate.medium, 20)
 
 
+def _pack_upgrade_tier(candidate: Candidate) -> int:
+    """Monotonic upgrade tier for season/range packs (WEB cross-tier + BluRay/REMUX).
+
+    Scale: medium_rank * 100 + resolution_band * 10 + dynamic_range_band
+      - WEB-DL 1080p SDR: 2010, 1080p HDR: 2013, 1080p DV: 2015
+      - WEB-DL 2160p SDR: 2020, 2160p HDR/HLG: 2023, 2160p HDR10+: 2024, 2160p DV: 2025, DV+HDR: 2026
+      - BluRay Encode: 3010..3026, BluRay REMUX: 4010..4026, UHD BluRay: 4520..4526, UHD REMUX: 5020..5026
+    """
+    mrank = _medium_rank(candidate)
+    res_band = 2 if candidate.resolution >= 2160 else (1 if candidate.resolution >= 1080 else 0)
+    hdr = int(candidate.hdr_tier or 1)
+    if hdr >= 5:
+        dr_band = 6
+    elif hdr >= 4:
+        dr_band = 5
+    elif hdr >= 3:
+        dr_band = 4
+    elif hdr >= 2:
+        dr_band = 3
+    else:
+        dr_band = 0
+    return mrank * 100 + res_band * 10 + dr_band
+
+
+def _effective_best_tier(work) -> int:
+    """Normalize persisted best_tier, seamlessly lifting legacy pre-v0.3.5 rows (10..50)."""
+    raw = int(work["best_tier"] or 0)
+    if raw <= 0:
+        return 0
+    if raw >= 100:
+        return raw
+    chosen_raw = work["chosen"]
+    if chosen_raw:
+        try:
+            return max(raw * 100, _pack_upgrade_tier(_load_candidate(chosen_raw)))
+        except Exception:
+            pass
+    return raw * 100
+
+
 def _cn_tier(candidate: Candidate) -> int:
     plat = (candidate.platform or candidate.source or "").upper()
     if candidate.resolution >= 2160:
@@ -457,7 +497,7 @@ class Store:
                     if baseline or not fresh or key is None or candidate.kind not in KINDS:
                         continue
                     existing = db.execute(
-                        "SELECT state, best_tier, scope_type FROM works WHERE work_key=?", (key,)
+                        "SELECT state, best_tier, scope_type, chosen FROM works WHERE work_key=?", (key,)
                     ).fetchone()
                     if existing is None:
                         db.execute(
@@ -468,10 +508,9 @@ class Store:
                         self.allow_bluray_upgrade
                         and candidate.scope_type in ("season", "range")
                         and existing["state"] == "submitted"
-                        and _medium_rank(candidate) >= 30
-                        and _medium_rank(candidate) > int(existing["best_tier"] or 0)
+                        and _pack_upgrade_tier(candidate) > _effective_best_tier(existing)
                     ):
-                        # Higher-tier BluRay/REMUX season pack upgrades an earlier pack.
+                        # Higher-tier season/range pack (WEB cross-tier or BluRay/REMUX) upgrades earlier pack.
                         db.execute("DELETE FROM candidates WHERE work_key=?", (key,))
                         db.execute(
                             "UPDATE works SET kind=?, scope_type=?, first_seen=?, state='waiting', "
@@ -514,12 +553,12 @@ class Store:
                 for row in rows
                 if allowed is None or row["feed_hash"] in allowed
             ]
-            best_tier = int(work["best_tier"] or 0)
+            best_tier = _effective_best_tier(work)
             if best_tier > 0:
                 if not self.allow_bluray_upgrade:
                     continue
                 # Never downgrade-resubmit if an upgraded feed was disabled during the wait window.
-                candidates = [c for c in candidates if _medium_rank(c) > best_tier]
+                candidates = [c for c in candidates if _pack_upgrade_tier(c) > best_tier]
             if not candidates:
                 continue
             chosen, delay = self._choose(work["kind"], candidates)
@@ -535,7 +574,8 @@ class Store:
         with self._transaction() as db:
             for work, chosen, ranked in self._ready_entries(db, now=now, active_feeds=active_feeds):
                 token = uuid.uuid4().hex
-                is_upgrade = bool(int(work["best_tier"] or 0) > 0 and _medium_rank(chosen) > int(work["best_tier"] or 0))
+                best_tier = _effective_best_tier(work)
+                is_upgrade = bool(best_tier > 0 and _pack_upgrade_tier(chosen) > best_tier)
                 db.execute(
                     "UPDATE works SET state='unknown', attempts=attempts+1, token=?, chosen=? WHERE work_key=?",
                     (token, json.dumps(asdict(chosen)), work["work_key"]),
@@ -557,7 +597,8 @@ class Store:
         previews = []
         with self._transaction() as db:
             for work, chosen, ranked in self._ready_entries(db, now=now, active_feeds=active_feeds):
-                is_upgrade = bool(int(work["best_tier"] or 0) > 0 and _medium_rank(chosen) > int(work["best_tier"] or 0))
+                best_tier = _effective_best_tier(work)
+                is_upgrade = bool(best_tier > 0 and _pack_upgrade_tier(chosen) > best_tier)
                 previews.append({
                     "work_key": work["work_key"],
                     "kind": work["kind"],
@@ -576,7 +617,7 @@ class Store:
             state = {"success": "submitted", "unknown": "unknown", "failure": "failed"}[outcome]
             retry_after = now + RETRY_SECONDS if outcome == "failure" else None
             if outcome == "success":
-                tier = _medium_rank(claim.candidate)
+                tier = _pack_upgrade_tier(claim.candidate)
                 return bool(
                     db.execute(
                         "UPDATE works SET state=?, retry_after=NULL, token=NULL, "

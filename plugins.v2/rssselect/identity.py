@@ -31,6 +31,8 @@ def parse_scope(seasons, episodes, *, allow_season_pack=True, allow_range_pack=F
         return ('episode', season, unique[0], unique[0])
     if not allow_range_pack:
         return None
+    if unique != list(range(unique[0], unique[-1] + 1)):
+        return None
     return ('range', season, unique[0], unique[-1])
 
 
@@ -52,8 +54,7 @@ def valid_scope(episodes, scope):
     if scope_type == 'episode':
         return valid_episode(episodes, season, ep_start)
     if scope_type == 'range':
-        return (valid_episode(episodes, season, ep_start)
-                and valid_episode(episodes, season, ep_end))
+        return all(valid_episode(episodes, season, ep) for ep in range(ep_start, ep_end + 1))
     if scope_type == 'season':
         for row in episodes:
             sn = row.get('season_number') if isinstance(row, dict) else getattr(row, 'season_number', None)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5 — Season WEB cross-tier upgrade, display.json `incomplete` fix & 72h audit hardening
+
+- **Season/range WEB cross-tier upgrade**: Replaced raw medium-only `best_tier` with a unified monotonic `_pack_upgrade_tier` scale (`1080p SDR → 2160p SDR → 2160p HDR → 2160p DV → BluRay Encode → BluRay REMUX → UHD REMUX`) while transparently lifting legacy pre-v0.3.5 `best_tier` rows (`10..50`). Late higher-tier WEB season packs (e.g. 1080p→2160p or SDR→HDR/DV) now reopen and upgrade cleanly, while same-tier/lower-tier packs and single episodes remain strictly protected.
+- **Fixed persistent `display.json` `incomplete=true` bug**: Stopped overwriting settled `display['records'][work_key]` entries when a late season/range candidate arrives (which previously dropped `'status'` on submitted season packs). Added safe self-healing in `Runtime.run()` that restores missing `'status'` on existing season/range records positively matched in `display['downloads']`.
+- **Expanded variety extra filter**: Added `Coming`, `Documentary`, `Spin-off`, `Highlights`, `Recap`, `Unseen`, `Vlog`, `Interview`, and Chinese `音乐人来了 / 全纪实 / 番外 / 精选 / 访谈 / 专访 / 特辑 / 看片会 / 超前企划` to prevent variety spin-offs from claiming mainline episode keys.
+- **Range pack continuity guard**: `parse_scope()` now requires contiguous episode lists for range packs (rejecting gapped lists like `[7, 9]`), and `valid_scope()` verifies every intermediate episode exists on TMDB.
+- **UI narrow-screen & filter clarity polish**: Updated「按作品筛选」summary to explicitly note the 40-chip cap out of the loaded 100 downloads, constrained/truncated long title chips to eliminate 390px overflow, and added `whiteSpace: nowrap` to「展开全部」.
+
 ## 0.3.4 — Filter API auth fix, structured filter toolbar & balanced 2-zone cards
 
 - **Fixed interactive filter clicks**: Added `'auth': 'bear'` to `/filter` in `get_api()` so MoviePilot Neo's web UI (`PageRender.vue` Bearer JWT) is authorized instead of silently failing with 403 on `verify_apikey`. Spec, site, per-title, and expand-all chips now apply immediately.

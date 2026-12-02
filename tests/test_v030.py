@@ -404,6 +404,159 @@ class V030HardeningTests(unittest.TestCase):
         self.assertIn('站点', rendered)
         self.assertIn('2026-12-01 15:10', rendered)
 
+    def test_v035_web_pack_cross_tier_upgrade_legacy_compat_and_anti_downgrade(self):
+        store = self.core.Store(self.db, wait_pack=600, allow_bluray_upgrade=True)
+        store.ingest_batch([self.core.FeedPoll('f1', [])], now=0)
+
+        # 1. Submit 1080p SDR WEB season pack
+        w1080 = self.mk('p1', 'Happy Home S01 2026 1080p WEB-DL H264 AAC-HHWEB', 8000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [w1080])], now=10)
+        c1 = store.claim_ready(now=700)
+        self.assertEqual(len(c1), 1)
+        self.assertFalse(c1[0].is_upgrade)
+        self.assertTrue(store.record_outcome(c1[0], 'success', now=701))
+
+        # 2. Simulate legacy pre-v0.3.5 DB row where best_tier was raw medium_rank=20
+        db = sqlite3.connect(self.db)
+        try:
+            db.execute("UPDATE works SET best_tier=20 WHERE work_key=?", (c1[0].work_key,))
+            db.commit()
+        finally:
+            db.close()
+
+        # 3. Same-tier 1080p SDR from another group must NOT reopen
+        w1080_dup = self.mk('p2', 'Happy Home S01 2026 1080p WEB-DL H265 AAC-ADWeb', 9500, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [w1080_dup])], now=1000)
+        self.assertEqual(store.claim_ready(now=5000), [])
+
+        # 4. Higher-tier 2160p SDR WEB pack arrives -> MUST reopen & upgrade!
+        w4k = self.mk('p3', 'Happy Home S01 2026 2160p WEB-DL H265 AAC-HHWEB', 31000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [w4k])], now=6000)
+        c2 = store.claim_ready(now=6700)
+        self.assertEqual(len(c2), 1)
+        self.assertEqual(c2[0].candidate.item_id, 'p3')
+        self.assertTrue(c2[0].is_upgrade)
+        self.assertTrue(store.record_outcome(c2[0], 'success', now=6701))
+
+        # 5. Higher-tier 2160p HDR arrives -> upgrades; then 2160p DV arrives -> upgrades
+        whdr = self.mk('p4', 'Happy Home S01 2026 2160p WEB-DL H265 HDR AAC-HHWEB', 60000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [whdr])], now=10000)
+        c3 = store.claim_ready(now=10700)
+        self.assertEqual(len(c3), 1)
+        self.assertEqual(c3[0].candidate.item_id, 'p4')
+        self.assertTrue(c3[0].is_upgrade)
+        self.assertTrue(store.record_outcome(c3[0], 'success', now=10701))
+
+        wdv = self.mk('p5', 'Happy Home S01 2026 2160p WEB-DL H265 DV AAC-ADWeb', 55000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [wdv])], now=15000)
+        c4 = store.claim_ready(now=15400)  # top pack early confirm 300s
+        self.assertEqual(len(c4), 1)
+        self.assertEqual(c4[0].candidate.item_id, 'p5')
+        self.assertTrue(c4[0].is_upgrade)
+        self.assertTrue(store.record_outcome(c4[0], 'success', now=15401))
+
+        # 6. Lower-tier 2160p HDR arriving after DV must NOT reopen
+        whdr2 = self.mk('p6', 'Happy Home S01 2026 2160p WEB-DL H265 HDR DDP5.1-ADWeb', 65000, scope_type='season', episode=None)
+        store.ingest_batch([self.core.FeedPoll('f1', [whdr2])], now=20000)
+        self.assertEqual(store.claim_ready(now=99999), [])
+
+        # 7. Single episodes must STILL never reopen on late higher WEB candidate
+        ep1 = self.mk('e1', 'Happy Home S01E01 2026 1080p WEB-DL H264-ADWeb', 800, scope_type='episode', episode=1)
+        store.ingest_batch([self.core.FeedPoll('f1', [ep1])], now=30000)
+        ce = store.claim_ready(now=35000)
+        self.assertEqual(len(ce), 1)
+        self.assertTrue(store.record_outcome(ce[0], 'success', now=35001))
+        ep2 = self.mk('e2', 'Happy Home S01E01 2026 2160p WEB-DL H265 DV-ADWeb', 4000, scope_type='episode', episode=1)
+        store.ingest_batch([self.core.FeedPoll('f1', [ep2])], now=36000)
+        self.assertEqual(store.claim_ready(now=99999), [])
+
+    def test_v035_late_season_candidate_preserves_status_and_heals_incomplete(self):
+        import json
+
+        class PackBackend:
+            def __init__(self, feat_mod):
+                self.feat = feat_mod
+                self.items = {}
+                self.sent = []
+
+            def fetch(self, f):
+                return self.items.get(f['id'], [])
+
+            def recognize(self, item, feed):
+                f = self.feat.extract_features(item['title'], item['size'])
+                return {
+                    'tmdbid': 777, 'season': 1, 'episode': None, 'episode_end': None, 'scope_type': 'season',
+                    'episode_valid': True, 'source': f['source'], 'platform': f['platform'],
+                    'category': 'series', 'resolution': f['resolution'], 'size': f['size'],
+                    'medium': f['medium'], 'hdr_tier': f['hdr_tier'], 'hq': f['hq'], 'fps60': f['fps60'],
+                    'sdre': f['sdre'], 'codec_rank': f['codec_rank'], 'audio_rank': f['audio_rank'],
+                    'official': f['official'], 'neo_priority': 1, 'title': item['title'],
+                    'payload': {'title': '两京十五日', 'season': 1, 'episode': None, 'scope_type': 'season',
+                                'site': '观众', 'feed': {'id': feed['id'], 'name': feed['name']}, 'item': item, 'size': f['size']},
+                }
+
+            def exists(self, p):
+                return False
+
+            def submit(self, p):
+                self.sent.append(p)
+                return 'b' * 40
+
+        b = PackBackend(self.feat)
+        cfg = {'feeds': [{'id': 'f1', 'enabled': True, 'name': '观众'}], 'wait_pack': 10, 'allow_bluray_upgrade': True}
+        rt = self.rt.Runtime(self.temp.name, cfg, b)
+        rt.run(now=0)
+        b.items['f1'] = [{'id': 'dv1', 'title': 'Show S01 2026 2160p WEB-DL H265 DV-ADWeb', 'size': 50_000_000_000}]
+        snap1 = rt.run(now=10)
+        self.assertEqual(snap1['totals']['downloads'], 0)
+        snap2 = rt.run(now=400)
+        self.assertEqual(snap2['totals']['downloads'], 1)
+        self.assertNotIn('提交展示记录不完整', str(snap2['issues']))
+
+        # Late lower-tier WEB season pack arrives -> must NOT strip 'status' or flip incomplete!
+        b.items['f1'].append({'id': 'sdr1', 'title': 'Show S01 2026 2160p WEB-DL H265-HHWEB', 'size': 30_000_000_000})
+        snap3 = rt.run(now=1000)
+        self.assertEqual(snap3['totals']['downloads'], 1)
+        self.assertNotIn('提交展示记录不完整', str(snap3['issues']))
+
+        # Simulate pre-v0.3.5 corrupted display.json where season record lost 'status' and flagged incomplete
+        dp = pathlib.Path(self.temp.name) / 'display.json'
+        corrupted = json.loads(dp.read_text(encoding='utf-8'))
+        corrupted['records']['tv:777:1:season'].pop('status', None)
+        corrupted['incomplete'] = True
+        dp.write_text(json.dumps(corrupted, ensure_ascii=False), encoding='utf-8')
+        snap_healed = rt.run(now=1200)
+        self.assertEqual(snap_healed['totals']['downloads'], 1)
+        self.assertNotIn('提交展示记录不完整', str(snap_healed['issues']))
+
+    def test_v035_variety_extras_range_continuity_and_ui_filter_summary(self):
+        # 1. Variety extras catch Coming / Documentary / 音乐人来了 / 全纪实
+        self.assertTrue(self.feat.is_variety_extra('Melody Journey S03E04 Coming 2026 1080p iQIYI WEB-DL H264-ADWeb'))
+        self.assertTrue(self.feat.is_variety_extra('Melody Journey S03E04 Documentary 2026 2160p iQIYI WEB-DL-ADWeb'))
+        self.assertTrue(self.feat.is_variety_extra('Melody Journey S03E04 2026 1080p', '音乐人来了 第04期'))
+        self.assertTrue(self.feat.is_variety_extra('Melody Journey S03E04 2026 1080p', '全纪实 第04期'))
+        self.assertFalse(self.feat.is_variety_extra('Melody Journey S03E04 2026 2160p iQIYI WEB-DL H265-ADWeb', '第04期正片'))
+
+        # 2. Range pack rejects non-contiguous episode list [7, 9] and checks middle episodes in valid_scope
+        self.assertIsNone(self.idmod.parse_scope([1], [7, 9], allow_range_pack=True))
+        self.assertEqual(self.idmod.parse_scope([1], [7, 8, 9], allow_range_pack=True), ('range', 1, 7, 9))
+        eps_gap = [{'season_number': 1, 'episode_number': 7}, {'season_number': 1, 'episode_number': 9}]
+        self.assertFalse(self.idmod.valid_scope(eps_gap, ('range', 1, 7, 9)))
+        eps_full = [{'season_number': 1, 'episode_number': i} for i in (7, 8, 9)]
+        self.assertTrue(self.idmod.valid_scope(eps_full, ('range', 1, 7, 9)))
+
+        # 3. UI title filter summary clearly states 40-chip cap when >40 titles and truncates long titles
+        many = [
+            {'title': f'超级无敌长到可能会在窄屏溢出的剧集名称测试编号第{i}部', 'episode': 'S01E01',
+             'resource_name': 'Show S01E01 2160p-ADWeb'}
+            for i in range(45)
+        ]
+        page = self.ui.make_page({'downloads': many}, {'enabled': True}, [])
+        rendered = str(page)
+        self.assertIn('最近 45 条含 45 部（显示前 40 部', rendered)
+        self.assertIn('…', rendered)
+        self.assertIn("'whiteSpace': 'nowrap'", rendered)
+
 
 if __name__ == '__main__':
     unittest.main()

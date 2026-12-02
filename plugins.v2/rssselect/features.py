@@ -46,10 +46,13 @@ _NON_GROUP_RE = re.compile(
 )
 
 _VARIETY_EXTRA_TITLE_RE = re.compile(
-    r'(?i)\b(?:Opening|Egg|Extra|Bonus|Behind|Trailer|Preview|Teaser|Making|BTS)\b'
+    r'(?i)\b(?:Opening|Egg|Extra|Bonus|Behind|Trailer|Preview|Teaser|Making|BTS|'
+    r'Coming|Documentary|Spin-?off|Highlights?|Recap|Unseen|Vlog|Interview)\b'
 )
 _VARIETY_EXTRA_SUB_RE = re.compile(
-    r'超前营业|超前彩蛋|彩蛋|纯享版?|花絮|陪看版?|先导片?|衍生|幕后|未播|加更版?|加长版?|精编版?|会员版|抢先看|片花|直拍|发布会'
+    r'超前营业|超前企划|超前彩蛋|彩蛋|纯享版?|花絮|陪看版?|先导片?|衍生版?|幕后|未播|'
+    r'加更版?|加长版?|精编版?|精选版?|会员版|抢先看|片花|直拍|发布会|'
+    r'音乐人来了|全纪实|番外篇?|访谈|专访|特辑|看片会'
 )
 
 

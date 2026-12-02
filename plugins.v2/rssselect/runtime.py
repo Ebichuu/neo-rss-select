@@ -122,6 +122,47 @@ class Runtime:
             display['incomplete'] = True
         return display
 
+    def _heal_season_record_status(self, display):
+        """Self-heal pre-v0.3.5 season/range records whose 'status' was wiped by late candidates."""
+        records = display.get('records') or {}
+        downloads = display.get('downloads') or []
+        if not records or not downloads:
+            return
+        report = self.store.public_report()
+        dl_pairs = {
+            (str(d.get('title') or ''), str(d.get('episode') or ''))
+            for d in downloads
+            if d.get('status', 'submitted') == 'submitted'
+        }
+        submitted_count = sum(row.get('status') == 'submitted' for row in records.values())
+        healed = 0
+        for work in report:
+            if work['state'] != 'submitted':
+                continue
+            wk = work['work_key']
+            rec = records.get(wk)
+            if not isinstance(rec, dict) or 'status' in rec:
+                continue
+            if rec.get('scope_type') not in ('season', 'range'):
+                continue
+            pair = (str(rec.get('title') or ''), str(rec.get('episode') or ''))
+            if pair in dl_pairs and submitted_count < len(downloads):
+                rec['status'] = 'submitted'
+                submitted_count += 1
+                healed += 1
+        if healed > 0:
+            still_bad = (
+                any(w['work_key'] not in records for w in report)
+                or any(
+                    w['state'] == 'submitted'
+                    and records.get(w['work_key'], {}).get('status') not in ('submitted', 'existing')
+                    for w in report
+                )
+                or sum(row.get('status') == 'submitted' for row in records.values()) > len(downloads)
+            )
+            if not still_bad:
+                display.pop('incomplete', None)
+
     def _write(self, display):
         p = self.path / 'display.writing'
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -153,6 +194,7 @@ class Runtime:
         now = time.time() if now is None else now
         with _scan_lock(self.path / 'scan.lock'):
             display = self._read()
+            self._heal_season_record_status(display)
             issues = []
             polls = []
             settled = {w['work_key'] for w in self.store.public_report() if w['state'] in ('submitted', 'unknown')}
@@ -216,10 +258,7 @@ class Runtime:
                         if not c.work_key:
                             raise ValueError('无可靠季集')
                         candidates.append(c)
-                        if c.work_key not in settled or (
-                            scope_type in ('season', 'range')
-                            and bool(self.config.get('allow_bluray_upgrade', True))
-                        ):
+                        if c.work_key not in settled:
                             ep_label = _format_scope_badge(c.season, c.episode, c.episode_end, scope_type=scope_type)
                             display['records'][c.work_key] = {
                                 'title': _safe_text(c.payload.get('title', result['title'])),

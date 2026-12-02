@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.4', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.5', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -420,7 +420,7 @@ def make_form(config, sites, rule_groups):
                    **{'prepend-inner-icon': 'mdi-sort-ascending'}),
             _field('allow_season_pack', '接收整季包', '开启后以完结整季包为终版，与同季多版择一。', component='VSwitch'),
             _field('allow_range_pack', '接收多集包', '默认关闭，避免 HHWEB 等站点滚动累计多集包重复下载。', component='VSwitch'),
-            _field('allow_bluray_upgrade', '蓝光洗版', '已收 WEB-DL 整季后，遇 REMUX / BluRay 自动洗版。', component='VSwitch'),
+            _field('allow_bluray_upgrade', '整季洗版', '已有整季时，遇更高规格整季（1080p→2160p、SDR→HDR/DV、WEB→BluRay/REMUX）自动洗版。', component='VSwitch'),
             _field('skip_variety_extras', '过滤综艺衍生', '默认开启，跳过超前营业、彩蛋、纯享、花絮等，防止占用正片。', component='VSwitch'),
             _field('max_age_days', '新种时效', '仅过滤早于 N 天的旧种（不回查历史旧高档；0 表示不限）。', type='number', min=0, max=365,
                    **{'prepend-inner-icon': 'mdi-calendar-range'}),
@@ -864,7 +864,7 @@ def _filter_bar(downloads, active_filter, sites):
             'size': 'small',
             'variant': 'flat' if cur_expand else 'outlined',
             **({'color': 'primary'} if cur_expand else {}),
-            'style': {'cursor': 'pointer'},
+            'style': {'cursor': 'pointer', 'whiteSpace': 'nowrap', 'flexShrink': 0},
         }, events={
             'click': {
                 'api': 'plugin/RssSelect/filter',
@@ -928,12 +928,16 @@ def _filter_bar(downloads, active_filter, sites):
 
     if len(title_counts) > 1:
         sorted_titles = sorted(title_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:40]
+        def _short_title(name, cnt):
+            shown = (name[:22] + '…') if len(name) > 23 else name
+            return f'{shown} ({cnt})' if cnt > 1 else shown
+
         title_chips = [
             _node('VChip', text='全部作品', props={
                 'size': 'small',
                 'variant': 'flat' if not cur_title else 'tonal',
                 **({'color': 'primary'} if not cur_title else {}),
-                'style': {'cursor': 'pointer'},
+                'style': {'cursor': 'pointer', 'maxWidth': '100%'},
             }, events={
                 'click': {
                     'api': 'plugin/RssSelect/filter',
@@ -942,11 +946,11 @@ def _filter_bar(downloads, active_filter, sites):
                 },
             }),
             *[
-                _node('VChip', text=f'{t} ({cnt})' if cnt > 1 else t, props={
+                _node('VChip', text=_short_title(t, cnt), props={
                     'size': 'small',
                     'variant': 'flat' if cur_title == t else 'tonal',
                     **({'color': 'warning'} if cur_title == t else {}),
-                    'style': {'cursor': 'pointer'},
+                    'style': {'cursor': 'pointer', 'maxWidth': '100%', 'overflow': 'hidden'},
                 }, events={
                     'click': {
                         'api': 'plugin/RssSelect/filter',
@@ -957,17 +961,23 @@ def _filter_bar(downloads, active_filter, sites):
                 for t, cnt in sorted_titles
             ],
         ]
+        summary_text = (
+            f'按作品筛选 · 最近 {len(downloads)} 条含 {len(title_counts)} 部'
+            + (f'（显示前 {len(sorted_titles)} 部，其余可点「展开全部」用 Ctrl+F 搜索）'
+               if len(title_counts) > len(sorted_titles)
+               else '（点选即过滤，或点「展开全部」配合 Ctrl+F 搜索）')
+        )
         rows.append(_node('VDivider', props={'class': 'my-2'}))
         rows.append(_node('details', props={'style': {'paddingTop': '2px'}}, content=[
             _text(
-                f'按作品筛选 · 共 {len(title_counts)} 部（点选即过滤，或点右上「展开全部」配合 Ctrl+F 搜索）',
+                summary_text,
                 'text-caption',
                 'summary',
                 style={'cursor': 'pointer', 'lineHeight': '1.6', **SUBTLE_READABLE},
             ),
             _node('div', props={
                 'class': 'd-flex align-center flex-wrap ga-2 mt-2',
-                'style': {'maxHeight': '144px', 'overflowY': 'auto', 'paddingRight': '4px'},
+                'style': {'maxHeight': '144px', 'overflowY': 'auto', 'overflowX': 'hidden', 'paddingRight': '4px'},
             }, content=title_chips),
         ]))
     return _surface(rows, 'py-3 px-4 mb-3')

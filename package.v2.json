@@ -1,8 +1,8 @@
 {
   "RssSelect": {
     "name": "RSS优选订阅",
-    "description": "多RSS按作品季集与整季终版择优，支持极致画质/P5、蓝光洗版、规格统计、快速筛选与Neo原生界面。",
-    "version": "0.3.4",
+    "description": "多RSS按作品季集与整季终版择优，支持极致画质/P5、整季跨档与蓝光洗版、规格统计、快速筛选与Neo原生界面。",
+    "version": "0.3.5",
     "icon": "https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png",
     "author": "Ebichuu",
     "level": 1,
@@ -10,6 +10,7 @@
     "labels": "RSS 订阅 择优",
     "v2": true,
     "history": {
+      "v0.3.5": "支持整季 WEB 跨档自动洗版（1080p→2160p、SDR→HDR→DV、WEB→BluRay/REMUX 统一单调档位，兼容旧库 best_tier 且严防降档与单集误重开）；修复晚到整季候选覆盖 display.json 导致 status 缺失与面板持续 incomplete=true 的 Bug，并自动自愈历史受影响的整季记录；补齐综艺衍生过滤词（Coming/Documentary/音乐人来了/全纪实等）；补齐范围包集数连续性校验；优化作品筛选超过 40 部时的提示文案、长剧名截断与 390px 窄屏按钮不拆词。",
       "v0.3.4": "修复插件数据页所有筛选胶囊（规格 / 站点 / 作品名 / 展开全部）点击无响应问题（/filter 接口补齐 Neo 前端 JWT 鉴权 auth=bear）；重排筛选工具栏为带分组标签的卡片与可滚动作品名抽屉，彻底解决文字裁切与杂乱感；将提交卡片与等待卡片重构为左右均衡双栏布局并美化时间戳显示，消除宽屏右侧大面积留白。",
       "v0.3.3": "区分提交前路径校验拒绝与真正提交结果未知：提交前预检 Neo 允许下载目录并通过 return_detail 捕获明确拒绝（不再误落 unknown 冻结整季，修好目录后可自动退避恢复）；持久化异常原因至 display.json 与「暂缓/需留意」面板，不再被下轮扫描覆写；数据页自动提示不在 Neo 允许范围内的分类路径；补充 AV1 非制作组过滤。",
       "v0.3.2": "新增轻量级「按作品名筛选」折叠胶囊栏（自动按剧名聚合带集数）与「展开全部 / 恢复折叠」一键切换（方便浏览器 Ctrl+F 全量检索），零后台占用。",
