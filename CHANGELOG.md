@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6 — Cross-translation `display.json` self-heal & precision variety filter
+
+- **Cross-translation `display.json` self-heal**: Added `Store.submitted_chosen_meta()` so `_heal_season_record_status()` matches against `display['downloads']` using the exact submitted `works.chosen` resource name and title (not just the overwritten record title), healing cross-translation season records (e.g.《核潜密令》vs《三位一体：核灭边缘》), restoring true submitted metadata, and clearing `incomplete=true`.
+- **Precision variety extra filter**: Removed overly broad nouns (`访谈 / 专访 / 特辑 / Interview`) that falsely blocked talk shows like《杨澜访谈录》; added positional post-episode matching (`SxxExx <Diary|Islander|Pure|Plus|Member|VIP|Special|Coming|Documentary|Backstage|Aftershow|Cut>`) plus `岛民可见` so spin-offs like `Love Wins All S02E07 Diary / Islander` are caught cleanly without false positives on show names.
+
 ## 0.3.5 — Season WEB cross-tier upgrade, display.json `incomplete` fix & 72h audit hardening
 
 - **Season/range WEB cross-tier upgrade**: Replaced raw medium-only `best_tier` with a unified monotonic `_pack_upgrade_tier` scale (`1080p SDR → 2160p SDR → 2160p HDR → 2160p DV → BluRay Encode → BluRay REMUX → UHD REMUX`) while transparently lifting legacy pre-v0.3.5 `best_tier` rows (`10..50`). Late higher-tier WEB season packs (e.g. 1080p→2160p or SDR→HDR/DV) now reopen and upgrade cleanly, while same-tier/lower-tier packs and single episodes remain strictly protected.

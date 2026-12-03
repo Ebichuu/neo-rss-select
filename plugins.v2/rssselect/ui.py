@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.5', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.6', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[

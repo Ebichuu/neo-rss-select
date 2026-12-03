@@ -665,6 +665,31 @@ class Store:
                 )
             ]
 
+    def submitted_chosen_meta(self):
+        """Return safe title/resource metadata from works.chosen for submitted season/range packs."""
+        meta = {}
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT work_key, scope_type, chosen FROM works "
+                "WHERE state='submitted' AND scope_type IN ('season', 'range') AND chosen IS NOT NULL"
+            ).fetchall()
+            for row in rows:
+                try:
+                    cand = _load_candidate(row["chosen"])
+                except Exception:
+                    continue
+                payload = cand.payload if isinstance(cand.payload, dict) else {}
+                item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+                meta[row["work_key"]] = {
+                    "title": str(payload.get("title") or ""),
+                    "resource_name": str(item.get("title") or ""),
+                    "season": cand.season,
+                    "episode": cand.episode,
+                    "episode_end": cand.episode_end,
+                    "scope_type": cand.scope_type,
+                }
+        return meta
+
     def waiting_details(self, *, now, active_feeds=None):
         """Return safe scheduling details for currently waiting works (countdown + PK roster)."""
         allowed = None if active_feeds is None else {_digest(f) for f in active_feeds}

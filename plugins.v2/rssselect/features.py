@@ -47,12 +47,16 @@ _NON_GROUP_RE = re.compile(
 
 _VARIETY_EXTRA_TITLE_RE = re.compile(
     r'(?i)\b(?:Opening|Egg|Extra|Bonus|Behind|Trailer|Preview|Teaser|Making|BTS|'
-    r'Coming|Documentary|Spin-?off|Highlights?|Recap|Unseen|Vlog|Interview)\b'
+    r'Coming|Documentary|Spin-?off|Highlights?|Recap|Unseen|Vlog)\b'
+)
+_VARIETY_POST_EP_EXTRA_RE = re.compile(
+    r'(?i)\bS\d{1,4}E\d{1,4}\s+(?:Diary|Islander|Pure|Plus|Member|VIP|Special|'
+    r'Coming|Documentary|Backstage|Aftershow|Cut)\b'
 )
 _VARIETY_EXTRA_SUB_RE = re.compile(
     r'超前营业|超前企划|超前彩蛋|彩蛋|纯享版?|花絮|陪看版?|先导片?|衍生版?|幕后|未播|'
     r'加更版?|加长版?|精编版?|精选版?|会员版|抢先看|片花|直拍|发布会|'
-    r'音乐人来了|全纪实|番外篇?|访谈|专访|特辑|看片会'
+    r'音乐人来了|全纪实|番外篇?|看片会|岛民可见'
 )
 
 
@@ -60,7 +64,7 @@ def is_variety_extra(title: str, subtitle: str = '') -> bool:
     """Detect non-mainline variety spin-offs/extras so they never claim mainline episode keys."""
     t = str(title or '')
     s = str(subtitle or '')
-    if _VARIETY_EXTRA_TITLE_RE.search(t):
+    if _VARIETY_POST_EP_EXTRA_RE.search(t) or _VARIETY_EXTRA_TITLE_RE.search(t):
         return True
     if _VARIETY_EXTRA_SUB_RE.search(t) or _VARIETY_EXTRA_SUB_RE.search(s):
         return True

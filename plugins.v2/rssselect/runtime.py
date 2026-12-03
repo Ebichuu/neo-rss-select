@@ -129,11 +129,18 @@ class Runtime:
         if not records or not downloads:
             return
         report = self.store.public_report()
-        dl_pairs = {
-            (str(d.get('title') or ''), str(d.get('episode') or ''))
-            for d in downloads
-            if d.get('status', 'submitted') == 'submitted'
-        }
+        dl_by_res = {}
+        dl_by_pair = {}
+        for d in downloads:
+            if d.get('status', 'submitted') != 'submitted':
+                continue
+            rname = str(d.get('resource_name') or '').strip()
+            if rname and rname not in dl_by_res:
+                dl_by_res[rname] = d
+            pair = (str(d.get('title') or ''), str(d.get('episode') or ''))
+            if pair not in dl_by_pair:
+                dl_by_pair[pair] = d
+        chosen_meta = self.store.submitted_chosen_meta()
         submitted_count = sum(row.get('status') == 'submitted' for row in records.values())
         healed = 0
         for work in report:
@@ -145,8 +152,26 @@ class Runtime:
                 continue
             if rec.get('scope_type') not in ('season', 'range'):
                 continue
-            pair = (str(rec.get('title') or ''), str(rec.get('episode') or ''))
-            if pair in dl_pairs and submitted_count < len(downloads):
+            matched = None
+            cm = chosen_meta.get(wk)
+            if cm:
+                cm_res = _safe_text(cm.get('resource_name', ''))
+                if cm_res and cm_res in dl_by_res:
+                    matched = dl_by_res[cm_res]
+                if matched is None:
+                    cm_ep = _format_scope_badge(
+                        cm.get('season', 0),
+                        cm.get('episode'),
+                        cm.get('episode_end'),
+                        scope_type=cm.get('scope_type', 'season'),
+                    )
+                    matched = dl_by_pair.get((_safe_text(cm.get('title', '')), cm_ep))
+            if matched is None:
+                matched = dl_by_pair.get((str(rec.get('title') or ''), str(rec.get('episode') or '')))
+            if matched is not None and submitted_count < len(downloads):
+                for key in ('title', 'episode', 'resource_name', 'size_text', 'feed', 'site'):
+                    if matched.get(key):
+                        rec[key] = matched[key]
                 rec['status'] = 'submitted'
                 submitted_count += 1
                 healed += 1

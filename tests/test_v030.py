@@ -557,6 +557,87 @@ class V030HardeningTests(unittest.TestCase):
         self.assertIn('…', rendered)
         self.assertIn("'whiteSpace': 'nowrap'", rendered)
 
+    def test_v036_cross_translation_self_heal_and_variety_precision(self):
+        import json
+
+        # 1. Cross-translation self-heal: works.chosen + downloads have 《核潜密令》 2160p NF DV,
+        #    while stale display.records was overwritten with 《三位一体：核灭边缘》 1080p ADWeb and lost 'status'.
+        class PackBackend:
+            def __init__(self, feat_mod):
+                self.feat = feat_mod
+                self.items = {}
+
+            def fetch(self, f):
+                return self.items.get(f['id'], [])
+
+            def recognize(self, item, feed):
+                f = self.feat.extract_features(item['title'], item['size'])
+                return {
+                    'tmdbid': 294607, 'season': 1, 'episode': None, 'episode_end': None, 'scope_type': 'season',
+                    'episode_valid': True, 'source': f['source'], 'platform': f['platform'],
+                    'category': 'series', 'resolution': f['resolution'], 'size': f['size'],
+                    'medium': f['medium'], 'hdr_tier': f['hdr_tier'], 'hq': f['hq'], 'fps60': f['fps60'],
+                    'sdre': f['sdre'], 'codec_rank': f['codec_rank'], 'audio_rank': f['audio_rank'],
+                    'official': f['official'], 'neo_priority': 1, 'title': item['title'],
+                    'payload': {'title': '核潜密令', 'season': 1, 'episode': None, 'scope_type': 'season',
+                                'site': '憨憨', 'feed': {'id': feed['id'], 'name': feed['name']}, 'item': item, 'size': f['size']},
+                }
+
+            def exists(self, p):
+                return False
+
+            def submit(self, p):
+                return 'c' * 40
+
+        b = PackBackend(self.feat)
+        cfg = {'feeds': [{'id': 'f1', 'enabled': True, 'name': '憨憨'}], 'wait_pack': 10, 'allow_bluray_upgrade': True}
+        rt = self.rt.Runtime(self.temp.name, cfg, b)
+        rt.run(now=0)
+        b.items['f1'] = [{'id': 'hh1', 'title': 'Nuclear Sub S01 2026 2160p NF WEB-DL DV-HHWEB', 'size': 40_000_000_000}]
+        rt.run(now=10)
+        rt.run(now=400)
+
+        dp = pathlib.Path(self.temp.name) / 'display.json'
+        corrupted = json.loads(dp.read_text(encoding='utf-8'))
+        corrupted['records']['tv:294607:1:season'] = {
+            'title': '三位一体：核灭边缘',
+            'episode': 'S01 整季',
+            'scope_type': 'season',
+            'resource_name': 'Trinity S01 2026 1080p WEB-DL-ADWeb',
+            'size_text': '12.00 GB',
+            'feed': '观众',
+            'site': '观众',
+        }
+        corrupted['incomplete'] = True
+        dp.write_text(json.dumps(corrupted, ensure_ascii=False), encoding='utf-8')
+
+        snap = rt.run(now=1000)
+        self.assertEqual(snap['totals']['downloads'], 1)
+        self.assertNotIn('提交展示记录不完整', str(snap['issues']))
+        healed = json.loads(dp.read_text(encoding='utf-8'))
+        self.assertNotIn('incomplete', healed)
+        self.assertEqual(healed['records']['tv:294607:1:season']['status'], 'submitted')
+        self.assertEqual(healed['records']['tv:294607:1:season']['title'], '核潜密令')
+        self.assertIn('2160p NF WEB-DL DV-HHWEB', healed['records']['tv:294607:1:season']['resource_name'])
+
+        # 2. Variety precision: Yang Lan talk show NOT blocked; post-episode Diary / Islander blocked; show named Diary NOT blocked
+        self.assertFalse(self.feat.is_variety_extra(
+            'Yang Lan One On One S01 2026 1080p WEB-DL H.264 AAC-HHWEB',
+            '杨澜访谈录2026 | 第02集 | 访谈对话 | 类型: 综艺',
+        ))
+        self.assertTrue(self.feat.is_variety_extra(
+            'Love Wins All S02E07 Diary 2026 2160p WEB-DL H265 AAC-ADWeb',
+            '偏爱之恋 第二季 日记 偏爱日记：甜蜜对视问答',
+        ))
+        self.assertTrue(self.feat.is_variety_extra(
+            'Love Wins All S02E07 Islander 2026 2160p WEB-DL H265 AAC-ADWeb',
+            '偏爱之恋 第二季 岛民 岛民可见：联欢会彩排',
+        ))
+        self.assertFalse(self.feat.is_variety_extra(
+            'The Secret Diary S01E05 2026 2160p WEB-DL H265 AAC-ADWeb',
+            '秘密日记 第05期正片',
+        ))
+
 
 if __name__ == '__main__':
     unittest.main()
