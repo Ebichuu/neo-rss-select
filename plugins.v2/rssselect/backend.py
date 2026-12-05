@@ -230,6 +230,12 @@ class NeoBackend:
         if category == '国漫' and feats['resolution'] < 1080:
             raise HeldPermanent('国漫未达到1080p/2160p准入')
 
+        poster = ''
+        try:
+            poster = str(media.get_poster_image() or getattr(media, 'poster_path', '') or '').strip()
+        except Exception:
+            poster = str(getattr(media, 'poster_path', '') or '').strip()
+
         context = Context(meta_info=meta, media_info=media, torrent_info=matched)
         payload = {
             'item': item,
@@ -241,6 +247,7 @@ class NeoBackend:
             'scope_type': scope_type,
             'category': category,
             'title': media.title,
+            'poster': poster,
             'site': site['name'],
             'size': feats['size'],
             'medium': feats['medium'],

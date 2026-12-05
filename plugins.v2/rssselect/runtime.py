@@ -212,7 +212,7 @@ class Runtime:
             payload.get('episode_end'),
             scope_type=scope_type,
         )
-        return {
+        rec = {
             'title': _safe_text(payload.get('title', '')),
             'episode': ep_label,
             'scope_type': scope_type,
@@ -223,6 +223,12 @@ class Runtime:
             'is_upgrade': bool(is_upgrade),
             'competing': int(competing or 1),
         }
+        poster = str(payload.get('poster') or '').strip()
+        if poster:
+            rec['poster'] = poster
+        if payload.get('tmdbid'):
+            rec['tmdbid'] = int(payload['tmdbid'])
+        return rec
 
     def run(self, now=None):
         now = time.time() if now is None else now
@@ -301,7 +307,7 @@ class Runtime:
                         candidates.append(c)
                         if c.work_key not in settled:
                             ep_label = _format_scope_badge(c.season, c.episode, c.episode_end, scope_type=scope_type)
-                            display['records'][c.work_key] = {
+                            rec = {
                                 'title': _safe_text(c.payload.get('title', result['title'])),
                                 'episode': ep_label,
                                 'scope_type': scope_type,
@@ -310,6 +316,11 @@ class Runtime:
                                 'feed': _safe_text(feed.get('name', '')),
                                 'site': _safe_text(c.payload.get('site', '')),
                             }
+                            if c.payload.get('poster'):
+                                rec['poster'] = str(c.payload['poster']).strip()
+                            if c.tmdb_id:
+                                rec['tmdbid'] = int(c.tmdb_id)
+                            display['records'][c.work_key] = rec
                     except Exception as e:
                         ename = type(e).__name__
                         is_held = ename in ('Held', 'HeldPermanent', 'HeldTemporary')
@@ -522,6 +533,10 @@ class Runtime:
                 if detail:
                     leader = detail['leader']
                     cands = detail['candidates']
+                    if not record.get('poster') and leader.payload.get('poster'):
+                        record['poster'] = str(leader.payload['poster']).strip()
+                    if not record.get('tmdbid') and leader.tmdb_id:
+                        record['tmdbid'] = int(leader.tmdb_id)
                     record['resource_name'] = _safe_text(
                         (leader.payload.get('item') or {}).get('title', record.get('resource_name', ''))
                     )

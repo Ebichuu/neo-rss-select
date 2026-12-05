@@ -2,7 +2,7 @@
   "RssSelect": {
     "name": "RSS优选订阅",
     "description": "多RSS按作品季集与整季终版择优，支持极致画质/P5、整季跨档与蓝光洗版、规格统计、快速筛选与Neo原生界面。",
-    "version": "0.3.7",
+    "version": "0.3.8",
     "icon": "https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png",
     "author": "Ebichuu",
     "level": 1,
@@ -10,6 +10,7 @@
     "labels": "RSS 订阅 择优",
     "v2": true,
     "history": {
+      "v0.3.8": "数据页「最近提交」与「等待择优」卡片新增精致竖版小海报：新识别作品自动保存 TMDB 海报，历史已提交记录自动从 Neo 本地下载历史表回填（零额外外网识别请求），并统一通过 Neo 内置图片缓存代理加载 w185 缩略图，美观且安全不泄露链接。",
       "v0.3.7": "优化数据页布局与可读性：将「等待择优」提前至「最近提交」上方并整合进单张带分割线的统一卡片（多条自动限高滚动）；彻底合并原拆散的多个「更早记录 · 9–16…」为单条「更早提交记录」折叠面板，并与暂缓/跳过/历史规整为统一的底部手风琴组；精确拆分季集范围跳过原因（明确区分多集包开关关闭、整季包开关关闭、多季合集、非连续集数与季号缺失）；开启多集包/整季包开关后自动释放此前因开关关闭跳过的旧记录；同步补齐已提交整季历史卡版本名并完善设置页开关与 RSS 启停说明。",
       "v0.3.6": "增强 display.json 整季记录自愈逻辑：通过 works.chosen 原始提交资源名/标题匹配 downloads，解决同 TMDB 异译名（如《核潜密令》vs《三位一体：核灭边缘》）遗留的最后 1 条 incomplete=true 并恢复顶部提交总数卡；优化综艺衍生过滤精度：移除易误伤正常访谈节目名（如《杨澜访谈录》）的全局泛词「访谈/专访/特辑/Interview」，改为 SxxExx 后置衍生标签位置匹配（精准拦截 Diary / Islander / Pure / Plus / Member / VIP / Special / Coming / Documentary 等）且不误杀节目正名。",
       "v0.3.5": "支持整季 WEB 跨档自动洗版（1080p→2160p、SDR→HDR→DV、WEB→BluRay/REMUX 统一单调档位，兼容旧库 best_tier 且严防降档与单集误重开）；修复晚到整季候选覆盖 display.json 导致 status 缺失与面板持续 incomplete=true 的 Bug，并自动自愈历史受影响的整季记录；补齐综艺衍生过滤词（Coming/Documentary/音乐人来了/全纪实等）；补齐范围包集数连续性校验；优化作品筛选超过 40 部时的提示文案、长剧名截断与 390px 窄屏按钮不拆词。",

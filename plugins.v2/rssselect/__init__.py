@@ -14,7 +14,7 @@ class RssSelect(_PluginBase):
     plugin_name = 'RSS优选订阅'
     plugin_desc = '多RSS按作品季集与整季终版择优，支持极致画质/P5、整季跨档与蓝光洗版、观察模式与Neo原生界面。'
     plugin_icon = 'https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png'
-    plugin_version = '0.3.7'
+    plugin_version = '0.3.8'
     plugin_author = 'Ebichuu'
     author_url = 'https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix = 'rssselect_'
@@ -145,11 +145,54 @@ class RssSelect(_PluginBase):
         cfg.pop('feeds', None)
         return make_form(cfg, sites, groups)
 
+    def _poster_map(self):
+        by_tmdb = {}
+        by_title = {}
+        try:
+            from app.db import SessionFactory
+            from app.db.models.downloadhistory import DownloadHistory
+            with SessionFactory() as db:
+                rows = (
+                    db.query(
+                        DownloadHistory.tmdbid,
+                        DownloadHistory.title,
+                        DownloadHistory.poster,
+                        DownloadHistory.image,
+                    )
+                    .order_by(DownloadHistory.id.desc())
+                    .limit(1000)
+                    .all()
+                )
+                for tmdbid, title, poster, image in rows:
+                    img = str(poster or image or '').strip()
+                    if not img:
+                        continue
+                    if tmdbid and int(tmdbid) not in by_tmdb:
+                        by_tmdb[int(tmdbid)] = img
+                    t = str(title or '').strip()
+                    if t and t not in by_title:
+                        by_title[t] = img
+        except Exception:
+            pass
+        return by_tmdb, by_title
+
     def get_page(self):
         sites, _ = self._options()
         cfg = getattr(self, '_config', normalize({}))
         runtime = Runtime(self.get_data_path() / 'state', cfg, None)
         snapshot = runtime.snapshot()
+        by_tmdb, by_title = self._poster_map()
+        if by_tmdb or by_title:
+            for bucket in ('downloads', 'waiting', 'observed'):
+                for row in snapshot.get(bucket) or []:
+                    if row.get('poster'):
+                        continue
+                    tid = row.get('tmdbid')
+                    found = by_tmdb.get(int(tid)) if tid else None
+                    if not found:
+                        found = by_title.get(str(row.get('title') or '').strip())
+                    if found:
+                        row['poster'] = found
         path_issues = check_configured_paths(cfg)
         if path_issues:
             snapshot['issues'] = [*path_issues, *snapshot['issues']][:100]

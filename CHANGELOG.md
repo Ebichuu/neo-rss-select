@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8 — Mini TMDB posters on download & waiting cards
+
+- **Mini posters on cards (`ui.py`, `backend.py`, `runtime.py`, `__init__.py`)**:
+  - Persists TMDB poster URLs from Neo's `MediaInfo.get_poster_image()` on newly recognized items and automatically backfills posters for existing download/waiting cards via a fast read-only local query against Neo's `DownloadHistory` table (zero outbound TMDB lookups in `get_page()`).
+  - Renders crisp rounded 2:3 mini-posters (`48×70px` on download cards, `42×60px` on waiting rows) served through Neo's built-in `/api/v1/system/cache/image` w185 thumbnail cache with strict host/path allowlisting (no literal `http(s)://` URLs or private links exposed).
+
 ## 0.3.7 — Unified waiting & history UI, explicit scope skip reasons & policy-toggle recovery
 
 - **Redesigned page layout (`ui.py`)**:

@@ -4,6 +4,7 @@ No network, storage, runtime validation, or Neo imports belong in this module.
 """
 from copy import deepcopy
 import re
+from urllib.parse import quote, urlsplit
 
 
 POLICIES = [
@@ -221,6 +222,68 @@ def _spec_chip(text, *, is_group=False):
     return _node('VChip', text=text, props=props)
 
 
+_POSTER_HOST_SUFFIXES = (
+    'image.tmdb.org',
+    'media.themoviedb.org',
+    'tmdb.org',
+    'doubanio.com',
+    'lain.bgm.tv',
+    'thetvdb.com',
+    'tvdb.com',
+)
+_TMDB_POSTER_PATH_RE = re.compile(r'^/t/p/(?:original|w\d+)/[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|webp)$', re.I)
+_BARE_POSTER_PATH_RE = re.compile(r'^/[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|webp)$', re.I)
+
+
+def _poster_src(raw):
+    text = str(raw or '').strip()
+    if not text:
+        return ''
+    if text.startswith('data:image/'):
+        return text
+    if text.startswith('/api/v1/system/') and 'http://' not in text.lower() and 'https://' not in text.lower():
+        return text
+    if _BARE_POSTER_PATH_RE.fullmatch(text):
+        thumb = 'https://image.tmdb.org/t/p/w185' + text
+        return '/api/v1/system/cache/image?url=' + quote(thumb, safe='')
+    parts = urlsplit(text)
+    if parts.scheme != 'https' or not parts.hostname or parts.query or parts.fragment or parts.username or parts.password:
+        return ''
+    host = parts.hostname.lower()
+    path = parts.path or ''
+    host_ok = any(host == h or host.endswith('.' + h) for h in _POSTER_HOST_SUFFIXES)
+    tmdb_mirror_ok = bool(_TMDB_POSTER_PATH_RE.fullmatch(path))
+    if not (host_ok or tmdb_mirror_ok):
+        return ''
+    if not re.search(r'\.(?:jpg|jpeg|png|webp)$', path, re.I):
+        return ''
+    thumb = re.sub(r'/t/p/(?:original|w500|w780)/', '/t/p/w185/', text, flags=re.I)
+    return '/api/v1/system/cache/image?url=' + quote(thumb, safe='')
+
+
+def _poster_node(raw_poster, *, width=48, height=70):
+    src = _poster_src(raw_poster)
+    if not src:
+        return None
+    return _node('div', props={
+        'style': {
+            'width': f'{width}px',
+            'height': f'{height}px',
+            'flexShrink': 0,
+            'borderRadius': '6px',
+            'overflow': 'hidden',
+            'border': '1px solid var(--mp-border-card)',
+        },
+    }, content=[
+        _node('VImg', props={
+            'src': src,
+            'width': width,
+            'height': height,
+            'cover': True,
+        }),
+    ])
+
+
 def _site_icon_node(icon_src, *, size=20, fallback_icon='mdi-rss', fallback_color=None):
     if isinstance(icon_src, str) and icon_src.startswith('data:image/'):
         return _node('VAvatar', props={
@@ -256,7 +319,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.7', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.8', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -584,11 +647,20 @@ def _download_card(row, sites):
             _text('来源 · ' + source, 'text-body-2 text-medium-emphasis', tag='span'),
         ]))
 
-    left_zone = _node('div', props={'style': {'flex': '1 1 320px', 'minWidth': '0'}}, content=[
+    poster_node = _poster_node(row.get('poster'), width=48, height=70)
+    left_body = _node('div', props={'style': {'flex': '1 1 240px', 'minWidth': '0'}}, content=[
         _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 pb-0 mb-2'},
               content=title_children),
         _node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2'}, content=chips),
     ])
+    left_zone = (
+        _node('div', props={
+            'class': 'd-flex align-start ga-3',
+            'style': {'flex': '1 1 320px', 'minWidth': '0'},
+        }, content=[poster_node, left_body])
+        if poster_node is not None
+        else left_body
+    )
 
     size_text = str(row.get('size_text') or '').strip()
     competing = int(row.get('competing') or 0)
@@ -663,10 +735,19 @@ def _waiting_row(row):
             'size': 'small', 'variant': 'tonal', 'color': 'info',
         }))
 
-    left_zone = _node('div', props={'style': {'flex': '1 1 300px', 'minWidth': '0'}}, content=[
+    poster_node = _poster_node(row.get('poster'), width=42, height=60)
+    left_body = _node('div', props={'style': {'flex': '1 1 220px', 'minWidth': '0'}}, content=[
         _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-1'}, content=title_children),
         *([_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mt-1'}, content=chips)] if chips else []),
     ])
+    left_zone = (
+        _node('div', props={
+            'class': 'd-flex align-start ga-3',
+            'style': {'flex': '1 1 300px', 'minWidth': '0'},
+        }, content=[poster_node, left_body])
+        if poster_node is not None
+        else left_body
+    )
 
     sub_info = ' · '.join(str(x) for x in [
         ('当前领先：' + source) if source else '',
