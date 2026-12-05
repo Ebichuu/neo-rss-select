@@ -148,12 +148,11 @@ class Runtime:
                 continue
             wk = work['work_key']
             rec = records.get(wk)
-            if not isinstance(rec, dict) or 'status' in rec:
+            if not isinstance(rec, dict) or rec.get('scope_type') not in ('season', 'range'):
                 continue
-            if rec.get('scope_type') not in ('season', 'range'):
-                continue
-            matched = None
+            missing_status = 'status' not in rec
             cm = chosen_meta.get(wk)
+            matched = None
             if cm:
                 cm_res = _safe_text(cm.get('resource_name', ''))
                 if cm_res and cm_res in dl_by_res:
@@ -166,15 +165,25 @@ class Runtime:
                         scope_type=cm.get('scope_type', 'season'),
                     )
                     matched = dl_by_pair.get((_safe_text(cm.get('title', '')), cm_ep))
-            if matched is None:
+            if missing_status and matched is None:
                 matched = dl_by_pair.get((str(rec.get('title') or ''), str(rec.get('episode') or '')))
-            if matched is not None and submitted_count < len(downloads):
-                for key in ('title', 'episode', 'resource_name', 'size_text', 'feed', 'site'):
-                    if matched.get(key):
-                        rec[key] = matched[key]
-                rec['status'] = 'submitted'
-                submitted_count += 1
-                healed += 1
+            if matched is None:
+                continue
+            if missing_status:
+                if submitted_count < len(downloads):
+                    for key in ('title', 'episode', 'resource_name', 'size_text', 'feed', 'site'):
+                        if matched.get(key):
+                            rec[key] = matched[key]
+                    rec['status'] = 'submitted'
+                    submitted_count += 1
+                    healed += 1
+            elif rec.get('status') == 'submitted':
+                # Also sync stale pre-v0.3.5 season history cards whose resource_name drifted from works.chosen.
+                target_res = str(matched.get('resource_name') or '')
+                if target_res and str(rec.get('resource_name') or '') != target_res:
+                    for key in ('title', 'episode', 'resource_name', 'size_text', 'feed', 'site'):
+                        if matched.get(key):
+                            rec[key] = matched[key]
         if healed > 0:
             still_bad = (
                 any(w['work_key'] not in records for w in report)
@@ -220,6 +229,13 @@ class Runtime:
         with _scan_lock(self.path / 'scan.lock'):
             display = self._read()
             self._heal_season_record_status(display)
+            release_reasons = []
+            if bool(self.config.get('allow_range_pack', False)):
+                release_reasons.append('未开启「接收多集包」')
+            if bool(self.config.get('allow_season_pack', True)):
+                release_reasons.append('未开启「接收整季包」')
+            if release_reasons:
+                self.store.clear_ignored_by_reason(release_reasons)
             issues = []
             polls = []
             settled = {w['work_key'] for w in self.store.public_report() if w['state'] in ('submitted', 'unknown')}

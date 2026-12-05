@@ -16,24 +16,42 @@ def parse_scope(seasons, episodes, *, allow_season_pack=True, allow_range_pack=F
 
     Returns (scope_type, season, ep_start, ep_end) or None when ambiguous/multi-season.
     """
-    if not isinstance(seasons, (list, tuple)) or len(seasons) != 1:
-        return None
+    scope, _ = explain_scope(
+        seasons,
+        episodes,
+        allow_season_pack=allow_season_pack,
+        allow_range_pack=allow_range_pack,
+    )
+    return scope
+
+
+def explain_scope(seasons, episodes, *, allow_season_pack=True, allow_range_pack=False):
+    """Parse canonical scope and return (scope, reason) with a clear user-facing skip reason."""
+    if not isinstance(seasons, (list, tuple)) or not seasons:
+        return None, '无法确认季号或季集范围，已跳过'
+    if len(seasons) > 1:
+        return None, '多季合集暂不支持，已跳过'
     season = seasons[0]
     if type(season) is not int or season < 1:
-        return None
+        return None, '无法确认季号或季集范围，已跳过'
     eps = list(episodes or [])
     if not eps:
-        return ('season', season, None, None) if allow_season_pack else None
+        if allow_season_pack:
+            return ('season', season, None, None), ''
+        return None, f'已识别为 S{season:02d} 整季，但未开启「接收整季包」，已跳过'
     if any(type(e) is not int or e < 1 for e in eps):
-        return None
+        return None, '无法确认季号或季集范围，已跳过'
     unique = sorted(set(eps))
     if len(unique) == 1:
-        return ('episode', season, unique[0], unique[0])
-    if not allow_range_pack:
-        return None
+        return ('episode', season, unique[0], unique[0]), ''
     if unique != list(range(unique[0], unique[-1] + 1)):
-        return None
-    return ('range', season, unique[0], unique[-1])
+        return None, '集数不连续，无法确认覆盖范围，已跳过'
+    if not allow_range_pack:
+        return (
+            None,
+            f'已识别为 S{season:02d}E{unique[0]:02d}-E{unique[-1]:02d} 多集包，但未开启「接收多集包」，已跳过',
+        )
+    return ('range', season, unique[0], unique[-1]), ''
 
 
 def valid_episode(episodes, season, episode):

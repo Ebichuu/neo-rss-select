@@ -134,7 +134,8 @@ class UITest(unittest.TestCase):
         all_cards = [n for n in walk(nodes) if 'rssselect-download-card' in n.get('props', {}).get('class', '')]
         self.assertEqual(len(all_cards), 17)
         panels = [n for n in walk(nodes) if n['component'] == 'VExpansionPanel']
-        self.assertEqual(len(panels), 2)
+        self.assertEqual(len(panels), 1)
+        self.assertIn('更早提交记录 · 其余 9 条', str(panels[0]))
         self.assertIn('99', texts(nodes))
         empty = ui.make_page({}, {}, [])
         self.assertNotIn('0', texts(empty), 'unknown totals are not zero')

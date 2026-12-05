@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.7 — Unified waiting & history UI, explicit scope skip reasons & policy-toggle recovery
+
+- **Redesigned page layout (`ui.py`)**:
+  - Moved「等待择优」above「最近提交」and consolidated all pending items into a single divider-separated surface card with live count badge and bounded scroll (`maxHeight: 440px` when >4 items).
+  - Replaced the stacked 8-item `更早记录 · 9–16 / 17–24 / ...` accordion strips with a single scrollable「更早提交记录 · 其余 N 条」panel unified into the bottom accordion group alongside「暂缓 / 需留意」「近期跳过 / 过滤记录」「已处理历史」, each rendered as a compact divider-separated list.
+  - Clarified settings copy for「接收整季包」vs「接收多集包」and noted that RSS enablement is controlled solely by the plugin's own switches.
+- **Explicit scope skip reasons (`identity.py`, `backend.py`)**: Added `explain_scope()` so「近期跳过 / 过滤记录」clearly distinguishes policy-disabled ranges (`已识别为 S01E01-E03 多集包，但未开启「接收多集包」`), policy-disabled season packs, multi-season bundles, non-contiguous episode ranges, and missing seasons.
+- **Automatic re-evaluation on policy toggle (`core.py`, `runtime.py`)**: Turning on `allow_range_pack` or `allow_season_pack` now automatically clears only the matching policy-off entries from `ignored` without touching `seen`, `works`, or download history.
+- **Stale history card version sync (`runtime.py`)**: `_heal_season_record_status()` also syncs drifted `resource_name`/metadata on already-`submitted` pre-v0.3.5 season history cards back to `works.chosen`.
+
 ## 0.3.6 — Cross-translation `display.json` self-heal & precision variety filter
 
 - **Cross-translation `display.json` self-heal**: Added `Store.submitted_chosen_meta()` so `_heal_season_record_status()` matches against `display['downloads']` using the exact submitted `works.chosen` resource name and title (not just the overwritten record title), healing cross-translation season records (e.g.《核潜密令》vs《三位一体：核灭边缘》), restoring true submitted metadata, and clearing `incomplete=true`.

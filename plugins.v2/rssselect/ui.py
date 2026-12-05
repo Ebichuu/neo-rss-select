@@ -256,7 +256,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.6', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.7', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[
@@ -275,7 +275,7 @@ def make_form(config, sites, rule_groups):
         ]),
         _node('div', props={'class': 'd-flex align-center justify-space-between mb-2 mt-4'}, content=[
             _heading('RSS 来源', 'mdi-rss', color='primary'),
-            _text('外层直接切换启停，展开编辑地址与规则', 'text-caption text-medium-emphasis'),
+            _text('启停仅由插件内开关控制（关闭 Neo 站点不会停用对应 RSS）', 'text-caption text-medium-emphasis'),
         ]),
     ]
     if at_capacity:
@@ -418,8 +418,8 @@ def make_form(config, sites, rule_groups):
         _panel('优选与洗版', [_row([
             _field('source_order', '来源顺序', '日番平台优先级，用 > 分隔（支持 CR / AMZN / NF / LINETV / Baha / Viu）。',
                    **{'prepend-inner-icon': 'mdi-sort-ascending'}),
-            _field('allow_season_pack', '接收整季包', '开启后以完结整季包为终版，与同季多版择一。', component='VSwitch'),
-            _field('allow_range_pack', '接收多集包', '默认关闭，避免 HHWEB 等站点滚动累计多集包重复下载。', component='VSwitch'),
+            _field('allow_season_pack', '接收整季包', '仅接收完结整季包（无分集号）；连载多集包（如第01-03集）由下方「接收多集包」控制。', component='VSwitch'),
+            _field('allow_range_pack', '接收多集包', '默认关闭；开启后接收连载期多集范围包（如 E01-E03），多集包与单集分池统计，易重复占位。', component='VSwitch'),
             _field('allow_bluray_upgrade', '整季洗版', '已有整季时，遇更高规格整季（1080p→2160p、SDR→HDR/DV、WEB→BluRay/REMUX）自动洗版。', component='VSwitch'),
             _field('skip_variety_extras', '过滤综艺衍生', '默认开启，跳过超前营业、彩蛋、纯享、花絮等，防止占用正片。', component='VSwitch'),
             _field('max_age_days', '新种时效', '仅过滤早于 N 天的旧种（不回查历史旧高档；0 表示不限）。', type='number', min=0, max=365,
@@ -647,7 +647,7 @@ def _download_card(row, sites):
     return _surface(card_children, 'rssselect-download-card py-3 px-4 mb-3')
 
 
-def _waiting_card(row):
+def _waiting_row(row):
     name = str(row.get('resource_name') or '')
     chips, source = _spec_chips(name) if name else ([], '')
     episode = str(row.get('episode') or '')
@@ -664,9 +664,8 @@ def _waiting_card(row):
         }))
 
     left_zone = _node('div', props={'style': {'flex': '1 1 300px', 'minWidth': '0'}}, content=[
-        _node('VCardTitle', props={'class': 'd-flex align-center flex-wrap ga-2 px-0 pt-0 pb-0 mb-2'},
-              content=title_children),
-        *([_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2'}, content=chips)] if chips else []),
+        _node('div', props={'class': 'd-flex align-center flex-wrap ga-2 mb-1'}, content=title_children),
+        *([_node('div', props={'class': 'rssselect-specs d-flex flex-wrap ga-2 mt-1'}, content=chips)] if chips else []),
     ])
 
     sub_info = ' · '.join(str(x) for x in [
@@ -706,7 +705,66 @@ def _waiting_card(row):
                 for idx, c in enumerate(cands, 1)
             ],
         ]))
-    return _surface(children, 'py-3 px-4 mb-3')
+    return _node('div', props={'class': 'py-3 px-4'}, content=children)
+
+
+def _waiting_section(waiting):
+    body = []
+    for idx, row in enumerate(waiting):
+        if idx > 0:
+            body.append(_node('VDivider'))
+        body.append(_waiting_row(row))
+    body_style = {'maxHeight': '440px', 'overflowY': 'auto', 'overflowX': 'hidden'} if len(waiting) > 4 else {}
+    return _surface([
+        _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2 py-3 px-4'}, content=[
+            _heading('等待择优', 'mdi-clock-outline', color='info', page_mode=True),
+            _node('VChip', text=f'进行中 · {len(waiting)} 条', props={
+                'size': 'small', 'variant': 'tonal', 'color': 'info',
+            }),
+        ]),
+        _node('VDivider'),
+        _node('div', props={'style': body_style} if body_style else {}, content=body),
+    ], 'mb-4')
+
+
+def _diagnostic_list(records):
+    rows = []
+    status_labels = {
+        'submitted': ('已提交', 'success'),
+        'existing': ('库中已有', None),
+        'pending': ('等待择优', 'info'),
+        'unknown': ('结果待确认', 'warning'),
+        'claimed': ('正在核验', 'info'),
+        'failed': ('待重试', 'error'),
+    }
+    for idx, row in enumerate(records):
+        if idx > 0:
+            rows.append(_node('VDivider'))
+        reason = row.get('reason')
+        st_label, st_color = status_labels.get(row.get('status'), ('已处理', None))
+        meta = ' · '.join(str(x) for x in [row.get('episode'), row.get('feed'), row.get('work_key')] if x)
+        top = [
+            _text(row.get('title') or '待识别作品', 'text-body-2 font-weight-semibold', tag='span'),
+        ]
+        if not reason:
+            top.append(_node('VChip', text=st_label, props={
+                'size': 'x-small',
+                'variant': 'tonal',
+                **({'color': st_color} if st_color else {}),
+            }))
+        item_children = [
+            _node('div', props={'class': 'd-flex align-center justify-space-between flex-wrap ga-2'}, content=top),
+        ]
+        if meta:
+            item_children.append(_text(meta, 'text-caption mt-1', style=SUBTLE_READABLE))
+        if reason:
+            item_children.append(_text(reason, 'text-caption mt-1', style=SUBTLE_READABLE))
+        elif row.get('resource_name'):
+            item_children.append(_text(row['resource_name'], 'mt-1', style=MONO))
+        rows.append(_node('div', props={'class': 'py-2 px-1'}, content=item_children))
+    return _node('div', props={
+        'style': {'maxHeight': '460px', 'overflowY': 'auto', 'overflowX': 'hidden', 'paddingRight': '4px'},
+    }, content=rows)
 
 
 def _spec_stats(rows):
@@ -1030,6 +1088,10 @@ def make_page(snapshot, config, sites):
     if spec_card is not None:
         nodes.append(spec_card)
 
+    waiting = snapshot.get('waiting') or []
+    if waiting:
+        nodes.append(_waiting_section(waiting))
+
     if observed:
         nodes.extend([
             _node('div', props={'class': 'mt-4 mb-1'}, content=[
@@ -1079,23 +1141,18 @@ def make_page(snapshot, config, sites):
             _page_icon('mdi-filter-off-outline', size=20),
             _text('当前筛选条件下暂无匹配记录，点击「全部」重置。', 'text-body-2'),
         ])]))
+    collapsible_panels = []
     if not cur_expand and len(filtered_downloads) > 8:
-        nodes.append(_node('VExpansionPanels', props={'class': 'mt-3', 'elevation': 0}, content=[
-            _panel(
-                f'更早记录 · {start + 1}–{min(start + 8, len(filtered_downloads))}',
-                [_download_card(r, sites) for r in filtered_downloads[start:start + 8]],
-            )
-            for start in range(8, len(filtered_downloads), 8)
-        ]))
+        earlier = filtered_downloads[8:]
+        collapsible_panels.append(_panel(
+            f'更早提交记录 · 其余 {len(earlier)} 条',
+            [
+                _node('div', props={
+                    'style': {'maxHeight': '560px', 'overflowY': 'auto', 'overflowX': 'hidden', 'paddingRight': '4px'},
+                }, content=[_download_card(r, sites) for r in earlier]),
+            ],
+        ))
 
-    waiting = snapshot.get('waiting') or []
-    if waiting:
-        nodes.append(_node('div', props={'class': 'mt-5 mb-2'}, content=[
-            _heading('等待择优', 'mdi-clock-outline', color='info', page_mode=True),
-        ]))
-        nodes.extend(_waiting_card(row) for row in waiting)
-
-    diagnostic_panels = []
     for key, heading in [
         ('issues', '暂缓 / 需留意'),
         ('skipped', '近期跳过 / 过滤记录'),
@@ -1103,29 +1160,13 @@ def make_page(snapshot, config, sites):
     ]:
         records = snapshot.get(key) or []
         if records:
-            diagnostic_panels.append(_panel(
+            collapsible_panels.append(_panel(
                 heading + ' · 已载入 ' + str(len(records)) + ' 条',
-                [
-                    _surface([
-                        _text(row.get('title') or '待识别作品', 'text-body-2 font-weight-semibold'),
-                        *([_text(
-                            ' · '.join(str(x) for x in [row.get('episode'), row.get('feed'), row.get('work_key')] if x),
-                            'text-caption mt-1',
-                            style=SUBTLE_READABLE,
-                        )] if any(row.get(k) for k in ('episode', 'feed', 'work_key')) else []),
-                        _text(row.get('reason') or {
-                            'submitted': '已提交',
-                            'existing': '库中已有',
-                            'pending': '等待择优',
-                            'unknown': '结果待确认',
-                            'claimed': '正在核验',
-                            'failed': '待重试',
-                        }.get(row.get('status'), '已处理'), 'text-body-2 mt-2', style=SUBTLE_READABLE),
-                    ], 'pa-3 mb-2') for row in records
-                ],
+                [_diagnostic_list(records)],
             ))
-    if diagnostic_panels:
-        nodes.append(_node('VExpansionPanels', props={'class': 'mt-4', 'elevation': 0}, content=diagnostic_panels))
+    if collapsible_panels:
+        nodes.append(_node('VExpansionPanels', props={'class': 'mt-4', 'variant': 'accordion', 'elevation': 0},
+                           content=collapsible_panels))
     return _redact_page(nodes)
 
 

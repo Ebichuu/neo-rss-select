@@ -360,6 +360,20 @@ class Store:
                 ),
             )
 
+    def clear_ignored_by_reason(self, fragments):
+        """Delete permanent ignored rows matching given reason substrings (leaves seen/works intact)."""
+        patterns = [f"%{frag}%" for frag in (fragments or ()) if frag]
+        if not patterns:
+            return 0
+        removed = 0
+        with self._transaction() as db:
+            for pat in patterns:
+                removed += db.execute(
+                    "DELETE FROM ignored WHERE until IS NULL AND reason LIKE ?",
+                    (pat,),
+                ).rowcount
+        return removed
+
     def recent_ignored(self, limit=50):
         """Return safe redacted audit trail of recent skipped/backed-off items (no URLs/hashes)."""
         with self._transaction() as db:

@@ -638,6 +638,98 @@ class V030HardeningTests(unittest.TestCase):
             '秘密日记 第05期正片',
         ))
 
+    def test_v037_scope_reasons_ignored_release_history_sync_and_unified_ui(self):
+        import json
+
+        # 1. explain_scope splits policy-off vs multi-season vs gapped vs missing season
+        sc1, r1 = self.idmod.explain_scope([1], [1, 2, 3], allow_season_pack=True, allow_range_pack=False)
+        self.assertIsNone(sc1)
+        self.assertIn('S01E01-E03 多集包', r1)
+        self.assertIn('未开启「接收多集包」', r1)
+
+        sc2, r2 = self.idmod.explain_scope([1], [], allow_season_pack=False, allow_range_pack=False)
+        self.assertIsNone(sc2)
+        self.assertIn('S01 整季', r2)
+        self.assertIn('未开启「接收整季包」', r2)
+
+        sc3, r3 = self.idmod.explain_scope([1, 2], [], allow_season_pack=True, allow_range_pack=True)
+        self.assertIsNone(sc3)
+        self.assertIn('多季合集', r3)
+
+        sc4, r4 = self.idmod.explain_scope([1], [1, 3], allow_season_pack=True, allow_range_pack=True)
+        self.assertIsNone(sc4)
+        self.assertIn('集数不连续', r4)
+
+        sc5, r5 = self.idmod.explain_scope([], [1], allow_season_pack=True, allow_range_pack=True)
+        self.assertIsNone(sc5)
+        self.assertIn('无法确认季号', r5)
+
+        # 2. clear_ignored_by_reason releases only matching policy-off rows without touching other ignores
+        store = self.core.Store(self.db)
+        store.mark_ignored('f1', 'range1', until=None, reason=r1, title='火旺 S01E01-E03', feed_name='憨憨', now=10)
+        store.mark_ignored('f1', 'other1', until=None, reason='未识别到电视剧作品身份', title='Other', feed_name='憨憨', now=11)
+        self.assertEqual(store.clear_ignored_by_reason(['未开启「接收多集包」']), 1)
+        rem = store.recent_ignored(10)
+        self.assertEqual(len(rem), 1)
+        self.assertEqual(rem[0]['title'], 'Other')
+
+        # 3. Stale resource_name on already-submitted season history card syncs back to works.chosen
+        class PackBackend:
+            def __init__(self, feat_mod):
+                self.feat = feat_mod
+                self.items = {}
+
+            def fetch(self, f):
+                return self.items.get(f['id'], [])
+
+            def recognize(self, item, feed):
+                f = self.feat.extract_features(item['title'], item['size'])
+                return {
+                    'tmdbid': 888, 'season': 1, 'episode': None, 'episode_end': None, 'scope_type': 'season',
+                    'episode_valid': True, 'source': f['source'], 'platform': f['platform'],
+                    'category': 'series', 'resolution': f['resolution'], 'size': f['size'],
+                    'medium': f['medium'], 'hdr_tier': f['hdr_tier'], 'hq': f['hq'], 'fps60': f['fps60'],
+                    'sdre': f['sdre'], 'codec_rank': f['codec_rank'], 'audio_rank': f['audio_rank'],
+                    'official': f['official'], 'neo_priority': 1, 'title': item['title'],
+                    'payload': {'title': '骨鉴卿心', 'season': 1, 'episode': None, 'scope_type': 'season',
+                                'site': '观众', 'feed': {'id': feed['id'], 'name': feed['name']}, 'item': item, 'size': f['size']},
+                }
+
+            def exists(self, p):
+                return False
+
+            def submit(self, p):
+                return 'd' * 40
+
+        b = PackBackend(self.feat)
+        cfg = {'feeds': [{'id': 'f1', 'enabled': True, 'name': '观众'}], 'wait_pack': 1, 'allow_bluray_upgrade': True}
+        rt = self.rt.Runtime(self.temp.name, cfg, b)
+        rt.run(now=0)
+        b.items['f1'] = [{'id': 'ad1', 'title': 'Bone S01 2026 2160p iQIYI WEB-DL DDP5.1-ADWeb', 'size': 30_000_000_000}]
+        rt.run(now=10)
+        snap_sub = rt.run(now=100)
+        self.assertEqual(snap_sub['totals']['downloads'], 1)
+        dp = pathlib.Path(self.temp.name) / 'display.json'
+        drifted = json.loads(dp.read_text(encoding='utf-8'))
+        drifted['records']['tv:888:1:season']['resource_name'] = 'Bone S01 2026 2160p IQ WEB-DL 2Audios-HHWEB'
+        dp.write_text(json.dumps(drifted, ensure_ascii=False), encoding='utf-8')
+        rt.run(now=200)
+        fixed = json.loads(dp.read_text(encoding='utf-8'))
+        self.assertIn('DDP5.1-ADWeb', fixed['records']['tv:888:1:season']['resource_name'])
+
+        # 4. Unified UI: waiting renders in one card BEFORE 最近提交, and 更早提交记录 merges with bottom panels
+        rows = [{'title': f'剧{i}', 'episode': f'S01E{i:02d}', 'resource_name': 'Show S01E01 2160p-ADWeb'} for i in range(15)]
+        page = self.ui.make_page({
+            'downloads': rows,
+            'waiting': [{'title': '火旺', 'episode': 'S01E01', 'remaining': '15 分钟', 'resource_name': 'Show S01E01 2160p-ADWeb'}],
+            'history': [{'title': '骨鉴卿心', 'status': 'submitted', 'resource_name': 'Bone S01 2160p-ADWeb'}],
+        }, {'enabled': True}, [])
+        rendered = str(page)
+        self.assertLess(rendered.index('等待择优'), rendered.index('最近提交'))
+        self.assertIn('进行中 · 1 条', rendered)
+        self.assertIn('更早提交记录 · 其余 7 条', rendered)
+        self.assertNotIn('更早记录 · 9–', rendered)
+
 
 if __name__ == '__main__':
     unittest.main()

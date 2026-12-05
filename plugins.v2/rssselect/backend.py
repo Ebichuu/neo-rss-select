@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from .config import PATH_KEYS, validate_url
 from .features import extract_features, is_variety_extra
 from .feedparse import _host_allowed, parse_rss
-from .identity import parse_scope, valid_scope, year_conflict
+from .identity import explain_scope, valid_scope, year_conflict
 
 
 class Held(ValueError):
@@ -159,14 +159,14 @@ class NeoBackend:
         meta = MetaInfo(title=item['title'], subtitle=item.get('description'))
         allow_pack = bool(cfg.get('allow_season_pack', True))
         allow_range = bool(cfg.get('allow_range_pack', False))
-        scope = parse_scope(
+        scope, scope_reason = explain_scope(
             meta.season_list,
             meta.episode_list,
             allow_season_pack=allow_pack,
             allow_range_pack=allow_range,
         )
         if scope is None:
-            raise HeldPermanent('多季合集、滚动多集包或无法确认季集范围，已跳过')
+            raise HeldPermanent(scope_reason or '无法确认季号或季集范围，已跳过')
         scope_type, season, ep_start, ep_end = scope
 
         media = MediaChain().recognize_by_meta(meta, obtain_images=False)
