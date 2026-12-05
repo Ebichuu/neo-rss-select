@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9 — Native `w500` poster cache alignment & sync `ImageHelper` cache warming
+
+- **Aligned poster URLs to Neo's native `w500` cache key (`ui.py`)**: Stopped rewriting `w500` to `w185` (which bypassed Neo's existing `images` disk cache) and switched to Neo's authenticated `/api/v1/system/img/{proxy}?imgurl=...&cache=true` endpoint (`proxy=1` for TMDB/foreign hosts, `proxy=0` for Douban) so Neo's disk image cache is always consulted regardless of `GLOBAL_IMAGE_CACHE`.
+- **Bounded sync poster cache warmer (`__init__.py`)**: Added a non-blocking daemon warmer (invoked from `scan()` and `get_page()`, skipped during isolated smoke runs) that warms uncached visible `w500` posters into Neo's official `FileCache(region="images")` via sync `ImageHelper().fetch_image_with_mime_type(..., use_cache=True)`, preventing browser requests from hitting a wedged long-lived async `httpx` pool.
+- **Subtle theme placeholder (`ui.py`)**: Added a soft theme-aware backdrop inside mini-poster frames so cards look clean while loading or when a poster is unavailable.
+
 ## 0.3.8 — Mini TMDB posters on download & waiting cards
 
 - **Mini posters on cards (`ui.py`, `backend.py`, `runtime.py`, `__init__.py`)**:

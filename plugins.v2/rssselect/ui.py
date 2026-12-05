@@ -235,17 +235,13 @@ _TMDB_POSTER_PATH_RE = re.compile(r'^/t/p/(?:original|w\d+)/[A-Za-z0-9_.-]+\.(?:
 _BARE_POSTER_PATH_RE = re.compile(r'^/[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|webp)$', re.I)
 
 
-def _poster_src(raw):
+def normalize_poster_url(raw):
+    """Validate and normalize a public poster URL to Neo's native w500 cache key."""
     text = str(raw or '').strip()
     if not text:
         return ''
-    if text.startswith('data:image/'):
-        return text
-    if text.startswith('/api/v1/system/') and 'http://' not in text.lower() and 'https://' not in text.lower():
-        return text
     if _BARE_POSTER_PATH_RE.fullmatch(text):
-        thumb = 'https://image.tmdb.org/t/p/w185' + text
-        return '/api/v1/system/cache/image?url=' + quote(thumb, safe='')
+        return 'https://image.tmdb.org/t/p/w500' + text
     parts = urlsplit(text)
     if parts.scheme != 'https' or not parts.hostname or parts.query or parts.fragment or parts.username or parts.password:
         return ''
@@ -257,8 +253,23 @@ def _poster_src(raw):
         return ''
     if not re.search(r'\.(?:jpg|jpeg|png|webp)$', path, re.I):
         return ''
-    thumb = re.sub(r'/t/p/(?:original|w500|w780)/', '/t/p/w185/', text, flags=re.I)
-    return '/api/v1/system/cache/image?url=' + quote(thumb, safe='')
+    return re.sub(r'/t/p/original/', '/t/p/w500/', text, flags=re.I)
+
+
+def _poster_src(raw):
+    text = str(raw or '').strip()
+    if not text:
+        return ''
+    if text.startswith('data:image/'):
+        return text
+    if text.startswith('/api/v1/system/') and 'http://' not in text.lower() and 'https://' not in text.lower():
+        return text
+    norm = normalize_poster_url(text)
+    if not norm:
+        return ''
+    host = (urlsplit(norm).hostname or '').lower()
+    proxy_flag = '0' if host.endswith('doubanio.com') else '1'
+    return f'/api/v1/system/img/{proxy_flag}?imgurl=' + quote(norm, safe='') + '&cache=true'
 
 
 def _poster_node(raw_poster, *, width=48, height=70):
@@ -273,6 +284,7 @@ def _poster_node(raw_poster, *, width=48, height=70):
             'borderRadius': '6px',
             'overflow': 'hidden',
             'border': '1px solid var(--mp-border-card)',
+            'background': 'rgba(var(--v-theme-on-surface), 0.06)',
         },
     }, content=[
         _node('VImg', props={
@@ -319,7 +331,7 @@ def make_form(config, sites, rule_groups):
         _surface([
             _node('VCardTitle', props={'class': 'd-flex align-center justify-space-between py-3 px-4'}, content=[
                 _heading('运行设置', 'mdi-tune', color='primary'),
-                _node('VChip', text='v0.3.8', props={'size': 'x-small', 'variant': 'tonal'}),
+                _node('VChip', text='v0.3.9', props={'size': 'x-small', 'variant': 'tonal'}),
             ]),
             _node('VDivider'),
             _node('VCardText', props={'class': 'px-4 py-3'}, content=[

@@ -733,14 +733,19 @@ class V030HardeningTests(unittest.TestCase):
     def test_v038_mini_posters_proxied_and_private_urls_blocked(self):
         import json
 
-        # 1. Valid TMDB / mirror / bare poster paths proxy cleanly through Neo cache endpoint without literal https://
+        # 1. Valid TMDB / Douban / bare poster paths use Neo's native w500 cache key & /system/img proxy with cache=true
         s1 = self.ui._poster_src('https://image.tmdb.org/t/p/w500/abc123.jpg')
-        self.assertTrue(s1.startswith('/api/v1/system/cache/image?url='))
-        self.assertIn('w185%2Fabc123.jpg', s1)
+        self.assertTrue(s1.startswith('/api/v1/system/img/1?imgurl='))
+        self.assertTrue(s1.endswith('&cache=true'))
+        self.assertIn('w500%2Fabc123.jpg', s1)
         self.assertNotIn('https://', s1)
 
         s2 = self.ui._poster_src('/xyz789.jpg')
-        self.assertIn('w185%2Fxyz789.jpg', s2)
+        self.assertIn('w500%2Fxyz789.jpg', s2)
+
+        s3 = self.ui._poster_src('https://img1.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg')
+        self.assertTrue(s3.startswith('/api/v1/system/img/0?imgurl='))
+        self.assertTrue(s3.endswith('&cache=true'))
 
         # 2. Private / RSS / query-string URLs are strictly rejected
         self.assertEqual(self.ui._poster_src('https://invalid.test/rss.jpg?passkey=TOPSECRET'), '')
@@ -762,7 +767,7 @@ class V030HardeningTests(unittest.TestCase):
         }, {'enabled': True}, [])
         encoded = json.dumps(page, ensure_ascii=False)
         self.assertIn('VImg', encoded)
-        self.assertIn('w185%2Fhuowang.jpg', encoded)
+        self.assertIn('w500%2Fhuowang.jpg', encoded)
         self.assertNotIn('https://', encoded)
         self.assertNotIn('http://', encoded)
 

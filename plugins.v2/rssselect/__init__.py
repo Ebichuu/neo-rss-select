@@ -1,4 +1,5 @@
 """Independent RSS择优 plugin for MoviePilot Neo, default disabled."""
+import os
 import threading
 from apscheduler.triggers.cron import CronTrigger
 from app.log import logger
@@ -7,14 +8,14 @@ from app.schemas.types import SystemConfigKey
 from .backend import NeoBackend, check_configured_paths
 from .config import normalize
 from .runtime import Runtime
-from .ui import make_form, make_page
+from .ui import make_form, make_page, normalize_poster_url
 
 
 class RssSelect(_PluginBase):
     plugin_name = 'RSS优选订阅'
     plugin_desc = '多RSS按作品季集与整季终版择优，支持极致画质/P5、整季跨档与蓝光洗版、观察模式与Neo原生界面。'
     plugin_icon = 'https://raw.githubusercontent.com/Ebichuu/neo-rss-select/main/icons/rssselect.png'
-    plugin_version = '0.3.8'
+    plugin_version = '0.3.9'
     plugin_author = 'Ebichuu'
     author_url = 'https://github.com/Ebichuu/neo-rss-select'
     plugin_config_prefix = 'rssselect_'
@@ -28,6 +29,8 @@ class RssSelect(_PluginBase):
         self._enabled = self._config['enabled']
         if not hasattr(self, '_scan_lock'):
             self._scan_lock = threading.Lock()
+        if not hasattr(self, '_poster_warm_lock'):
+            self._poster_warm_lock = threading.Lock()
 
     def get_state(self):
         return self._enabled
@@ -176,6 +179,60 @@ class RssSelect(_PluginBase):
             pass
         return by_tmdb, by_title
 
+    def _warm_poster_cache(self, raw_urls, *, limit=16):
+        """Pre-warm Neo's own disk image cache via sync ImageHelper (immune to stuck async httpx pool)."""
+        if os.environ.get('RSSSELECT_ISOLATED_SMOKE') == '1':
+            return
+        urls = []
+        seen = set()
+        for raw in raw_urls or ():
+            norm = normalize_poster_url(raw)
+            if norm and norm not in seen:
+                seen.add(norm)
+                urls.append(norm)
+        if not urls:
+            return
+        try:
+            from app.helper.image import ImageHelper
+            ih = ImageHelper()
+            fetched = 0
+            for url in urls:
+                if fetched >= limit:
+                    break
+                try:
+                    cache_path = ih._prepare_cache_path(url)
+                    if ih.file_cache.get(cache_path, region='images'):
+                        continue
+                    ih.fetch_image_with_mime_type(url=url, proxy=None, use_cache=True)
+                    fetched += 1
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    def _schedule_poster_warm(self, snapshot, *, limit=16):
+        if os.environ.get('RSSSELECT_ISOLATED_SMOKE') == '1':
+            return
+        urls = []
+        for bucket, cap in (('waiting', 16), ('downloads', 24), ('observed', 8)):
+            for row in (snapshot.get(bucket) or [])[:cap]:
+                if row.get('poster'):
+                    urls.append(row['poster'])
+        if not urls:
+            return
+        if not hasattr(self, '_poster_warm_lock'):
+            self._poster_warm_lock = threading.Lock()
+        if not self._poster_warm_lock.acquire(blocking=False):
+            return
+
+        def _worker():
+            try:
+                self._warm_poster_cache(urls, limit=limit)
+            finally:
+                self._poster_warm_lock.release()
+
+        threading.Thread(target=_worker, name='rssselect-poster-warm', daemon=True).start()
+
     def get_page(self):
         sites, _ = self._options()
         cfg = getattr(self, '_config', normalize({}))
@@ -193,6 +250,7 @@ class RssSelect(_PluginBase):
                         found = by_title.get(str(row.get('title') or '').strip())
                     if found:
                         row['poster'] = found
+        self._schedule_poster_warm(snapshot, limit=20)
         path_issues = check_configured_paths(cfg)
         if path_issues:
             snapshot['issues'] = [*path_issues, *snapshot['issues']][:100]
@@ -211,6 +269,7 @@ class RssSelect(_PluginBase):
             snapshot = Runtime(self.get_data_path() / 'state', self._config, NeoBackend(self, self._config)).run()
             self.save_data('last_error', '')
             self.save_data('last_totals', snapshot['totals'])
+            self._schedule_poster_warm(snapshot, limit=12)
             logger.info('RSS优选订阅扫描完成；统计：%s', snapshot['totals'])
         except Exception as error:
             # Full exception messages can contain signed URLs. Do not log them.
